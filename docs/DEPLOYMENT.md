@@ -9,7 +9,8 @@ project. The Render Blueprint is at the repository root in `render.yaml`.
 2. Create a Supabase project in Singapore, or use a local PostgreSQL database.
 3. Copy `.env.example` to `.env` and set `DATABASE_URL` to the PostgreSQL URL.
    For Supabase, use the **Session pooler** connection string from the project's
-   database settings. Keep the password private.
+   database settings. Set `JWT_SECRET` to a random secret of at least 32
+   characters and set the admin email and password. Keep these values private.
 4. Run `npm ci`, then `npm run dev`.
 
 The backend runs on port 3000 and Vite runs on port 5173. Vite proxies `/api`
@@ -22,8 +23,10 @@ accepting requests.
    pooler URI. The production server enables TLS for its PostgreSQL connection.
 2. Push this repository to a Git provider and create a Render Blueprint from
    its root `render.yaml`.
-3. Set `DATABASE_URL` in Render to the Supabase Session pooler URI. Render's
-   free web service provides `PORT`; the server listens on `0.0.0.0`.
+3. Set `DATABASE_URL` in Render to the Supabase Session pooler URI. Set
+   `JWT_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in Render as private
+   environment values. Render's free web service provides `PORT`; the server
+   listens on `0.0.0.0`.
 4. Deploy. Render uses `npm ci --include=dev`, builds both workspaces, starts
    the server with `npm start`, and checks `/api/health`.
 5. Verify the public `/api/health` response is `{"status":"ok"}` and the root
@@ -33,6 +36,8 @@ On the first start, the migration runner creates the protected
 `schema_migrations` table and applies ordered `.sql` files in `server/migrations`.
 Later modules add application tables through that runner. It holds a PostgreSQL
 advisory lock so two starting processes do not apply the same migration at once.
+The server seeds or updates the admin account from `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` at startup. Signup requests always create fans.
 
 ## Uptime ping
 

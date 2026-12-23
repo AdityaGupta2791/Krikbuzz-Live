@@ -14,7 +14,7 @@ describe("GET /api/health", () => {
   });
 
   it("serves the frontend shell at the root URL", async () => {
-    const response = await request(createApp(clientSourceDirectory)).get("/");
+    const response = await request(createApp({ clientDistPath: clientSourceDirectory })).get("/");
 
     expect(response.status).toBe(200);
     expect(response.text).toContain("Krikbuzz Live | Match Centre");

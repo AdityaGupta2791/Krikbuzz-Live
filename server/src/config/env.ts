@@ -9,6 +9,9 @@ const envSchema = z.object({
     .refine((value) => value.startsWith("postgres://") || value.startsWith("postgresql://"), {
       message: "must be a PostgreSQL connection URL",
     }),
+  JWT_SECRET: z.string().min(32),
+  ADMIN_EMAIL: z.string().trim().email().toLowerCase(),
+  ADMIN_PASSWORD: z.string().min(6),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

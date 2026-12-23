@@ -38,3 +38,39 @@
 - No Git repository metadata or deployment credentials were present in the
   workspace. Render and the GitHub Actions pinger therefore have not been
   provisioned or exercised against a live service.
+
+## Module 1: Auth and roles
+
+**Status:** Local contract tests, lint and builds pass. PostgreSQL-backed
+verification remains open because no `TEST_DATABASE_URL` or live database URL
+is configured.
+
+### Implemented
+
+- Added the `users` migration with the documented columns, fan/admin role check,
+  unique email and RLS enabled without policies.
+- Added parameterized user repository queries, bcryptjs password hashing,
+  seven-day HS256 tokens, signup/login controllers and routes, Bearer auth and
+  role middleware, and a central API error handler.
+- Added startup admin seeding from the required `ADMIN_EMAIL` and
+  `ADMIN_PASSWORD` settings. Signup always writes the `fan` role, regardless of
+  extra request fields.
+- Added login/signup screens, client session storage and logout. Added the
+  JWT/admin settings to `.env.example`, Render and the deployment instructions.
+- Added `bcryptjs` and `jsonwebtoken` as specified by the technical design, plus
+  the JWT TypeScript definitions.
+
+### Verification
+
+- `npm run lint` passed.
+- `npm test` passed (2 files, 8 tests), covering signup, login, duplicate email,
+  invalid input, password hash omission, ignored signup role, admin seeding and
+  authorization responses.
+- `npm run build` passed for the client and server.
+
+### Open items
+
+- Contract tests use an in-memory repository. The SQL migration, repository
+  queries and startup admin seed have not been exercised against PostgreSQL.
+- Live auth and admin-seed behavior need Render/Supabase environment values and
+  a deployed service to verify.
