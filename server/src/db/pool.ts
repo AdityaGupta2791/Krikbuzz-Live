@@ -1,10 +1,56 @@
+import { readFileSync } from "node:fs";
 import { Pool } from "pg";
+import type { PoolConfig } from "pg";
 import type { AppConfig } from "../config/env.js";
 
-export function createPool(config: AppConfig): Pool {
-  return new Pool({
-    connectionString: config.DATABASE_URL,
+const supportedSslModes = new Set([
+  "allow",
+  "disable",
+  "no-verify",
+  "prefer",
+  "require",
+  "verify-ca",
+  "verify-full",
+]);
+
+export function createPoolConfig(config: AppConfig): PoolConfig {
+  const connectionUrl = new URL(config.DATABASE_URL);
+  const sslMode = connectionUrl.searchParams.get("sslmode")?.toLowerCase();
+  const sslRootCertPath = connectionUrl.searchParams.get("sslrootcert");
+
+  if (sslMode && !supportedSslModes.has(sslMode)) {
+    throw new Error(`Unsupported PostgreSQL sslmode: ${sslMode}`);
+  }
+
+  connectionUrl.searchParams.delete("sslmode");
+  connectionUrl.searchParams.delete("sslrootcert");
+
+  let ssl: PoolConfig["ssl"];
+  if (sslMode === "disable") {
+    ssl = false;
+  } else if (sslRootCertPath) {
+    ssl = {
+      ca: readFileSync(sslRootCertPath, "utf8"),
+      rejectUnauthorized: true,
+    };
+  } else if (sslMode === "verify-ca" || sslMode === "verify-full") {
+    ssl = { rejectUnauthorized: true };
+  } else if (sslMode === "require" || sslMode === "no-verify" || sslMode === "allow" || sslMode === "prefer") {
+    // PostgreSQL's `require` mode encrypts traffic without validating the CA.
+    ssl = { rejectUnauthorized: false };
+  } else if (config.NODE_ENV === "production") {
+    ssl = { rejectUnauthorized: true };
+  } else {
+    ssl = false;
+  }
+
+  return {
+    connectionString: connectionUrl.toString(),
     max: 5,
-    ssl: config.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
-  });
+    ssl,
+  };
+}
+
+export function createPool(config: AppConfig): Pool {
+  return new Pool(createPoolConfig(config));
 }

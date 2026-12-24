@@ -92,7 +92,7 @@ export default function App() {
   }
 
   if (page === "login" || page === "signup") {
-    return <AuthForm mode={page} onAuthenticated={authenticate} onNavigate={navigate} />;
+    return <AuthForm key={page} mode={page} onAuthenticated={authenticate} onNavigate={navigate} />;
   }
 
   const healthLabel = {
