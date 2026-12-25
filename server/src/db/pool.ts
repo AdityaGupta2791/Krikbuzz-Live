@@ -52,5 +52,10 @@ export function createPoolConfig(config: AppConfig): PoolConfig {
 }
 
 export function createPool(config: AppConfig): Pool {
-  return new Pool(createPoolConfig(config));
+  const pool = new Pool(createPoolConfig(config));
+  pool.on("error", (error: Error) => {
+    // pg-pool has already removed this idle client; the next query can open a replacement.
+    console.warn("PostgreSQL idle client disconnected; the pool discarded it:", error.message);
+  });
+  return pool;
 }

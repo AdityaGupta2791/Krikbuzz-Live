@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config/env.js";
-import { createPoolConfig } from "../src/db/pool.js";
+import { createPool, createPoolConfig } from "../src/db/pool.js";
 
 function configFor(databaseUrl: string) {
   return loadConfig({
@@ -38,5 +38,21 @@ describe("PostgreSQL SSL configuration", () => {
       ca: expect.any(String),
       rejectUnauthorized: true,
     });
+  });
+});
+
+describe("PostgreSQL pool connection errors", () => {
+  it("logs and handles an idle client disconnect without crashing the process", async () => {
+    const pool = createPool(configFor("postgresql://user:pass@db.example.com:5432/postgres"));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const connectionError = new Error("read ECONNRESET");
+
+    expect(() => pool.emit("error", connectionError)).not.toThrow();
+    expect(warning).toHaveBeenCalledWith(
+      "PostgreSQL idle client disconnected; the pool discarded it:",
+      "read ECONNRESET",
+    );
+
+    await pool.end();
   });
 });
