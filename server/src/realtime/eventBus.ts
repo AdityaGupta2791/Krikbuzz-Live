@@ -1,5 +1,6 @@
 import type { LeaderboardEntry } from "../cricket/predictions.js";
 import type { BallMessage } from "../cricket/types.js";
+import type { ChatMessage } from "../repositories/chatRepository.js";
 
 export interface LeaderboardMessage {
   type: "leaderboard";
@@ -7,7 +8,13 @@ export interface LeaderboardMessage {
   leaderboard: LeaderboardEntry[];
 }
 
-export type MatchEvent = BallMessage | LeaderboardMessage;
+export interface ChatMessageEvent {
+  type: "chat";
+  matchId: string;
+  message: ChatMessage;
+}
+
+export type MatchEvent = BallMessage | LeaderboardMessage | ChatMessageEvent;
 
 export type MatchEventHandler = (event: MatchEvent) => void;
 

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ballMessageSchema, getBallsSince, getMatchDetail } from "../api/match.js";
 import type { BallMessage, MatchDetail } from "../api/match.js";
+import { chatEventSchema } from "../api/chat.js";
+import type { ChatMessage } from "../api/chat.js";
 import { leaderboardMessageSchema } from "../api/predictions.js";
 import type { LeaderboardEntry } from "../api/predictions.js";
 
@@ -9,6 +11,7 @@ export type MatchConnection = "connecting" | "live" | "reconnecting" | "catching
 interface MatchSocketState {
   detail: MatchDetail | null;
   balls: BallMessage[];
+  chatMessages: ChatMessage[];
   leaderboard: LeaderboardEntry[] | null;
   loading: boolean;
   error: string | null;
@@ -34,6 +37,7 @@ function getWebSocketUrl(matchId: string, since: number): URL {
 export function useMatchSocket(matchId: string): MatchSocketState {
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [balls, setBalls] = useState<BallMessage[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -241,6 +245,14 @@ export function useMatchSocket(matchId: string): MatchSocketState {
         } catch {
           return;
         }
+        const chatParsed = chatEventSchema.safeParse(raw);
+        if (chatParsed.success && chatParsed.data.matchId === matchId) {
+          setChatMessages((current) => [
+            ...current.filter((message) => message.id !== chatParsed.data.message.id),
+            chatParsed.data.message,
+          ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)).slice(-50));
+          return;
+        }
         const leaderboardParsed = leaderboardMessageSchema.safeParse(raw);
         if (leaderboardParsed.success) {
           setLeaderboard(leaderboardParsed.data.leaderboard);
@@ -353,6 +365,7 @@ export function useMatchSocket(matchId: string): MatchSocketState {
   return {
     detail,
     balls,
+    chatMessages,
     leaderboard,
     loading,
     error,

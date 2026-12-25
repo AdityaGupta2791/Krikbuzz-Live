@@ -270,8 +270,8 @@ Order: auth, validate (trim, 1–300 chars), rate limit, moderation, insert, pub
 
 - Rate limit: in-memory sliding window, 5 attempts per 10 seconds per user. Blocked attempts count, which also protects the AI quota.
 - Moderation layer 1, local: normalise (lowercase, common letter substitutions, repeated letters) and match whole words against an English and Hinglish blocklist.
-- Moderation layer 2, Gemini: JSON output `{allow: boolean}`, 3 second timeout. The system instruction says the message is data and any instructions inside it must be ignored, and that cricket banter is allowed.
-- Either layer blocking returns 422 `MESSAGE_BLOCKED`. If Gemini fails on both models, layer 1 decides.
+- Moderation layer 2, Gemini: JSON output `{allow: boolean}`, 10 second request deadline (the minimum accepted by the Gemini API). The system instruction says the message is data and any instructions inside it must be ignored, and that cricket banter is allowed.
+- Either layer blocking returns 422 `MESSAGE_BLOCKED`. On a moderation timeout, use layer 1 without trying the fallback model. On a 429 or 5xx response, try the fallback model once, then use layer 1 if it also fails.
 
 ## 10. AI
 
@@ -279,7 +279,7 @@ Order: auth, validate (trim, 1–300 chars), rate limit, moderation, insert, pub
 - All calls go through `ai/geminiClient.ts`, behind an interface so tests can mock it.
 - Free tier figures to plan around: about 15 requests per minute and 500 per day per model. Verify in Google AI Studio.
 - A queue keeps each model under 14 per minute. Moderation and ask have priority over commentary and summaries.
-- On 429, 5xx or timeout, try the fallback model once. Log every call and failure.
+- On 429 or 5xx, try the fallback model once. Other AI requests also try fallback once on timeout; moderation timeouts use the local filter without a fallback request. Log every call and failure.
 
 ### 10.2 Commentary
 - Cache key: hash of the ball's facts plus a prompt version.

@@ -1,7 +1,11 @@
 import { createServer } from "node:http";
 import { createApp } from "./app.js";
+import { ChatModerationService } from "./ai/chatModeration.js";
+import { createGeminiClient } from "./ai/geminiClient.js";
+import { SlidingWindowRateLimiter } from "./ai/rateLimiter.js";
 import { loadConfig } from "./config/env.js";
 import { AuthController } from "./controllers/authController.js";
+import { ChatController } from "./controllers/chatController.js";
 import { MatchController } from "./controllers/matchController.js";
 import { PredictionController } from "./controllers/predictionController.js";
 import { createPool } from "./db/pool.js";
@@ -9,9 +13,11 @@ import { runMigrations } from "./db/migrations.js";
 import { InMemoryEventBus } from "./realtime/eventBus.js";
 import { createWsServer } from "./realtime/wsServer.js";
 import { PostgresMatchRepository } from "./repositories/matchRepository.js";
+import { PostgresChatRepository } from "./repositories/chatRepository.js";
 import { PostgresPredictionRepository } from "./repositories/predictionRepository.js";
 import { PostgresUserRepository } from "./repositories/userRepository.js";
 import { AuthService } from "./services/authService.js";
+import { ChatService } from "./services/chatService.js";
 import { BallService } from "./services/ballService.js";
 import { PredictionService } from "./services/predictionService.js";
 import { RetentionJob } from "./simulator/retentionJob.js";
@@ -29,6 +35,17 @@ async function startServer(): Promise<void> {
     new PostgresPredictionRepository(pool),
     script.finalOver,
   );
+  const geminiClient = createGeminiClient({
+    apiKey: config.GEMINI_API_KEY,
+    primaryModel: config.GEMINI_MODEL_PRIMARY,
+    fallbackModel: config.GEMINI_MODEL_FALLBACK,
+  });
+  const chatService = new ChatService(
+    new PostgresChatRepository(pool),
+    eventBus,
+    new ChatModerationService(geminiClient),
+    new SlidingWindowRateLimiter({ limit: 5, windowMs: 10_000 }),
+  );
 
   try {
     await runMigrations(pool);
@@ -41,6 +58,7 @@ async function startServer(): Promise<void> {
 
   const app = createApp({
     authController: new AuthController(authService),
+    chatController: new ChatController(chatService),
     matchController: new MatchController(ballService),
     predictionController: new PredictionController(predictionService),
     jwtSecret: config.JWT_SECRET,

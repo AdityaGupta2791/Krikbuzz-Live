@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import express from "express";
 import { AuthController } from "./controllers/authController.js";
+import { ChatController } from "./controllers/chatController.js";
 import { MatchController } from "./controllers/matchController.js";
 import { PredictionController } from "./controllers/predictionController.js";
 import { errorHandler } from "./middleware/errorHandler.js";
@@ -11,6 +12,7 @@ import { createMatchRoutes } from "./routes/matchRoutes.js";
 export interface AppOptions {
   clientDistPath?: string;
   authController?: AuthController;
+  chatController?: ChatController;
   matchController?: MatchController;
   predictionController?: PredictionController;
   jwtSecret?: string;
@@ -40,6 +42,7 @@ export function createApp(options: AppOptions = {}) {
         options.matchController,
         options.jwtSecret,
         options.predictionController,
+        options.chatController,
       ),
     );
   }

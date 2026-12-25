@@ -3,14 +3,16 @@ import type { AuthSession } from "../api/auth.js";
 import { useMatchSocket } from "../hooks/useMatchSocket.js";
 import type { MatchConnection } from "../hooks/useMatchSocket.js";
 import type { BallMessage, ScorecardInnings } from "../api/match.js";
+import { ChatPanel } from "./ChatPanel.js";
 import { PredictPanel } from "./PredictPanel.js";
 
-type MatchTab = "live" | "scorecard" | "predict";
-const MATCH_TABS: readonly MatchTab[] = ["live", "scorecard", "predict"];
+type MatchTab = "live" | "scorecard" | "predict" | "chat";
+const MATCH_TABS: readonly MatchTab[] = ["live", "scorecard", "predict", "chat"];
 const MATCH_TAB_LABELS: Record<MatchTab, string> = {
   live: "Live",
   scorecard: "Scorecard",
   predict: "Predict",
+  chat: "Chat",
 };
 
 function formatDeliveryOver(ball: BallMessage): string {
@@ -368,6 +370,7 @@ export function MatchCentre({
   const {
     detail,
     balls,
+    chatMessages,
     leaderboard,
     loading,
     error,
@@ -438,7 +441,7 @@ export function MatchCentre({
         wickets={detail.score.wickets}
       />
       <div className="mt-5 sm:mt-7">
-        <div className="grid grid-cols-3 rounded-xl border border-white/10 bg-white/[0.025] p-1" role="tablist" aria-label="Match centre views">
+        <div className="grid grid-cols-4 rounded-xl border border-white/10 bg-white/[0.025] p-1" role="tablist" aria-label="Match centre views">
           {MATCH_TABS.map((item, index) => (
             <button
               aria-controls={`match-panel-${item}`}
@@ -495,6 +498,16 @@ export function MatchCentre({
               lastBallKey={`${detail.match.cycle}-${detail.match.innings}-${detail.match.status}-${balls.at(-1)?.over ?? 0}-${balls.at(-1)?.ball === 6 && balls.at(-1)?.legal ? "end" : "mid"}`}
               liveLeaderboard={leaderboard}
               matchCycle={detail.match.cycle}
+              matchId={matchId}
+              onNavigate={onNavigate}
+              onUnauthorized={onUnauthorized}
+              session={session}
+            />
+          </div>
+          <div hidden={tab !== "chat"}>
+            <ChatPanel
+              connection={connection}
+              liveMessages={chatMessages}
               matchId={matchId}
               onNavigate={onNavigate}
               onUnauthorized={onUnauthorized}

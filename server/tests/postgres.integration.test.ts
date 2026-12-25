@@ -4,9 +4,11 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import type { AuthResponse } from "../src/auth/types.js";
+import type { ChatModerator } from "../src/ai/chatModeration.js";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
 import { AuthController } from "../src/controllers/authController.js";
+import { ChatController } from "../src/controllers/chatController.js";
 import { MatchController } from "../src/controllers/matchController.js";
 import { PredictionController } from "../src/controllers/predictionController.js";
 import {
@@ -20,12 +22,15 @@ import { runMigrations } from "../src/db/migrations.js";
 import { createPool } from "../src/db/pool.js";
 import { AppError } from "../src/errors/appError.js";
 import { InMemoryEventBus } from "../src/realtime/eventBus.js";
+import { PostgresChatRepository } from "../src/repositories/chatRepository.js";
 import { PostgresMatchRepository } from "../src/repositories/matchRepository.js";
 import { PostgresPredictionRepository } from "../src/repositories/predictionRepository.js";
 import { PostgresUserRepository } from "../src/repositories/userRepository.js";
 import { AuthService } from "../src/services/authService.js";
+import { ChatService } from "../src/services/chatService.js";
 import { BallService } from "../src/services/ballService.js";
 import { PredictionService } from "../src/services/predictionService.js";
+import { SlidingWindowRateLimiter } from "../src/ai/rateLimiter.js";
 import { RetentionJob } from "../src/simulator/retentionJob.js";
 import {
   DEMO_MATCH_ID,
@@ -107,7 +112,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
 
     // Reset only application tables so fresh migrations and RLS are verified cleanly.
     await pool.query(
-      "DROP TABLE IF EXISTS predictions, balls, matches, users, schema_migrations CASCADE",
+      "DROP TABLE IF EXISTS chat_messages, predictions, balls, matches, users, schema_migrations CASCADE",
     );
 
     userRepository = new PostgresUserRepository(pool);
@@ -119,6 +124,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
   afterAll(async () => {
     if (pool) {
       await pool.query("DELETE FROM predictions").catch(() => undefined);
+      await pool.query("DELETE FROM chat_messages").catch(() => undefined);
       await pool.query("DELETE FROM balls").catch(() => undefined);
       await pool.query("DELETE FROM matches").catch(() => undefined);
       await pool.query("DELETE FROM users").catch(() => undefined);
@@ -130,7 +136,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     await runMigrations(pool, migrationsDirectory);
     await runMigrations(pool, migrationsDirectory);
 
-    const expectedTables = ["schema_migrations", "users", "matches", "balls", "predictions"];
+    const expectedTables = ["schema_migrations", "users", "matches", "balls", "predictions", "chat_messages"];
     const rlsResult = await pool.query<{ relname: string; relrowsecurity: boolean }>(
       `SELECT c.relname, c.relrowsecurity
        FROM pg_class c
@@ -159,6 +165,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
       "001_users.sql",
       "002_matches_and_balls.sql",
       "003_predictions.sql",
+      "004_chat_messages.sql",
     ]);
   }, 60_000);
 
@@ -440,4 +447,76 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     expect(mineA.body.predictions[0].points).toBe(expectedA);
     expect(mineA.body.nextOver).toEqual({ cycle: 2, innings: 1, over: 4 });
   }, 60_000);
+
+  it("stores and broadcasts allowed chat while rejecting blocked messages before persistence", async () => {
+    const eventBus = new InMemoryEventBus();
+    const chatRepository = new PostgresChatRepository(pool);
+    const allowModerator: ChatModerator = { isAllowed: async () => true };
+    const app = createApp({
+      authController: new AuthController(authService),
+      chatController: new ChatController(
+        new ChatService(
+          chatRepository,
+          eventBus,
+          allowModerator,
+          new SlidingWindowRateLimiter({ limit: 5, windowMs: 10_000 }),
+        ),
+      ),
+      matchController: new MatchController(ballService),
+      jwtSecret,
+    });
+    const fan = (
+      await request(app).post("/api/auth/signup").send({
+        email: "chat-fan@example.com",
+        password: "password123",
+        name: "Chat Fan",
+      })
+    ).body as AuthResponse;
+    const events: Array<{ type: string; matchId: string }> = [];
+    eventBus.subscribe(DEMO_MATCH_ID, (event) => {
+      events.push({ type: event.type, matchId: event.matchId });
+    });
+
+    const sent = await request(app)
+      .post(`/api/matches/${DEMO_MATCH_ID}/chat`)
+      .set("Authorization", `Bearer ${fan.token}`)
+      .send({ text: "What a killer yorker" });
+    expect(sent.status).toBe(201);
+    expect(sent.body.message).toMatchObject({
+      matchId: DEMO_MATCH_ID,
+      userId: fan.user.id,
+      name: "Chat Fan",
+      text: "What a killer yorker",
+    });
+    expect(events).toEqual([{ type: "chat", matchId: DEMO_MATCH_ID }]);
+
+    const blockedEventBus = new InMemoryEventBus();
+    const blockedEvents: string[] = [];
+    blockedEventBus.subscribe(DEMO_MATCH_ID, (event) => blockedEvents.push(event.type));
+    const blockModerator: ChatModerator = { isAllowed: async () => false };
+    const blockedApp = createApp({
+      authController: new AuthController(authService),
+      chatController: new ChatController(
+        new ChatService(
+          chatRepository,
+          blockedEventBus,
+          blockModerator,
+          new SlidingWindowRateLimiter({ limit: 5, windowMs: 10_000 }),
+        ),
+      ),
+      matchController: new MatchController(ballService),
+      jwtSecret,
+    });
+    const blocked = await request(blockedApp)
+      .post(`/api/matches/${DEMO_MATCH_ID}/chat`)
+      .set("Authorization", `Bearer ${fan.token}`)
+      .send({ text: "Blocked before insert" });
+    expect(blocked.status).toBe(422);
+    expect(blocked.body.error.code).toBe("MESSAGE_BLOCKED");
+    expect(blockedEvents).toEqual([]);
+
+    const history = await request(app).get(`/api/matches/${DEMO_MATCH_ID}/chat`);
+    expect(history.status).toBe(200);
+    expect(history.body.messages).toHaveLength(1);
+  }, 30_000);
 });

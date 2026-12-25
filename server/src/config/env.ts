@@ -18,6 +18,9 @@ const envSchema = z.object({
     .transform((value) => value === "true"),
   BALL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(2500),
   BALL_RETENTION_HOURS: z.coerce.number().int().min(1).max(168).default(2),
+  GEMINI_API_KEY: z.string().trim().default(""),
+  GEMINI_MODEL_PRIMARY: z.string().trim().min(1).default("gemini-3.5-flash-lite"),
+  GEMINI_MODEL_FALLBACK: z.string().trim().min(1).default("gemini-3.1-flash-lite"),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

@@ -255,6 +255,39 @@ describe("WebSocket realtime hub and server", () => {
     ws.close();
   });
 
+  it("broadcasts chat events without adding a ball sequence", async () => {
+    const ctx = await startRealtimeServer();
+    const ws = new WebSocket(ctx.wsUrl(`/ws?matchId=${DEMO_MATCH_ID}`));
+    const messages: unknown[] = [];
+    ws.on("message", (data) => {
+      messages.push(JSON.parse(data.toString()) as unknown);
+    });
+    await waitForOpen(ws);
+    await waitUntil(() => ctx.wsServer.hub.getClientCount(DEMO_MATCH_ID) === 1);
+
+    await ctx.eventBus.publish({
+      type: "chat",
+      matchId: DEMO_MATCH_ID,
+      message: {
+        id: "chat-1",
+        matchId: DEMO_MATCH_ID,
+        userId: "584a587a-b48a-468b-8b8d-35b11d4421d6",
+        name: "Test Fan",
+        text: "What a killer yorker",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    await waitUntil(() => messages.length === 1);
+
+    expect(messages[0]).toMatchObject({
+      type: "chat",
+      matchId: DEMO_MATCH_ID,
+      message: { id: "chat-1", text: "What a killer yorker" },
+    });
+    expect(messages[0]).not.toHaveProperty("seq");
+    ws.close();
+  });
+
   it("closes with code 1008 for unknown matchId, missing matchId, or invalid since", async () => {
     const ctx = await startRealtimeServer();
 
