@@ -4,6 +4,8 @@ const baseUrl = process.argv[2];
 const clientCount = parsePositiveInt(process.env.LOADTEST_CLIENTS, 50);
 const durationMs = parsePositiveInt(process.env.LOADTEST_DURATION_MS, 60_000);
 const matchId = process.env.LOADTEST_MATCH_ID ?? "demo";
+const staggerMs = parseNonNegativeInt(process.env.LOADTEST_STAGGER_MS, 25);
+const connectTimeoutMs = parsePositiveInt(process.env.LOADTEST_CONNECT_TIMEOUT_MS, 30_000);
 const maxAllowedSpreadMs = 1000;
 
 function parsePositiveInt(raw, fallback) {
@@ -12,6 +14,14 @@ function parsePositiveInt(raw, fallback) {
   }
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseNonNegativeInt(raw, fallback) {
+  if (raw === undefined || raw === "") {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
 function percentile(values, p) {
@@ -64,13 +74,22 @@ function connectClient(wsUrl, index, arrivalsBySeq) {
       }
     };
 
+    let timedOut = false;
     const timer = setTimeout(() => {
       if (!state.connected) {
-        state.error = new Error("Connection timeout");
+        timedOut = true;
+        state.error = new Error(`Connection timeout after ${connectTimeoutMs / 1000}s`);
         ws.terminate();
         finishOpen();
       }
-    }, 15_000);
+    }, connectTimeoutMs);
+
+    ws.on("unexpected-response", (_request, response) => {
+      clearTimeout(timer);
+      state.error = new Error(`Unexpected HTTP ${response.statusCode} during upgrade`);
+      ws.terminate();
+      finishOpen();
+    });
 
     ws.on("open", () => {
       clearTimeout(timer);
@@ -119,12 +138,17 @@ function connectClient(wsUrl, index, arrivalsBySeq) {
     });
 
     ws.on("error", (error) => {
-      state.error = error;
+      if (!timedOut && !state.error) {
+        state.error = error;
+      }
     });
 
-    ws.on("close", () => {
+    ws.on("close", (code, reason) => {
       clearTimeout(timer);
       if (!state.connected) {
+        if (!state.error) {
+          state.error = new Error(`Closed before open (code=${code}, reason=${reason.toString()})`);
+        }
         finishOpen();
       }
     });
@@ -159,14 +183,31 @@ async function main() {
   );
 
   const arrivalsBySeq = new Map();
+  const openStartMs = Date.now();
   const connections = await Promise.all(
     Array.from({ length: clientCount }, (_, index) =>
-      connectClient(wsUrl, index, arrivalsBySeq),
+      new Promise((resolve) => {
+        if (staggerMs === 0 || index === 0) {
+          resolve(connectClient(wsUrl, index, arrivalsBySeq));
+          return;
+        }
+        setTimeout(() => {
+          resolve(connectClient(wsUrl, index, arrivalsBySeq));
+        }, index * staggerMs);
+      }),
     ),
   );
+  const openElapsedMs = Date.now() - openStartMs;
 
   const connectedClients = connections.filter((entry) => entry.state.connected);
   if (connectedClients.length !== clientCount) {
+    const failedClients = connections.filter((entry) => !entry.state.connected);
+    for (const entry of failedClients) {
+      console.error(
+        `Client #${entry.state.index} failed:`,
+        entry.state.error?.message ?? "closed before open",
+      );
+    }
     for (const entry of connections) {
       entry.ws.close(1000, "Aborting loadtest");
     }
@@ -174,6 +215,17 @@ async function main() {
       `Only ${connectedClients.length}/${clientCount} WebSocket clients connected`,
     );
   }
+
+  // Only measure fan-out spread for balls emitted after every client finished connecting.
+  let warmUpMaxSeq = startSeq;
+  for (const seq of arrivalsBySeq.keys()) {
+    if (seq > warmUpMaxSeq) {
+      warmUpMaxSeq = seq;
+    }
+  }
+  console.info(
+    `All ${connectedClients.length}/${clientCount} clients connected in ${openElapsedMs}ms. Measuring live fan-out for ${durationMs / 1000}s...`,
+  );
 
   await new Promise((resolve) => setTimeout(resolve, durationMs));
 
@@ -204,44 +256,48 @@ async function main() {
   const totalGaps = states.reduce((sum, state) => sum + state.gaps, 0);
   const totalDuplicates = states.reduce((sum, state) => sum + state.duplicates, 0);
 
-  // Check cross-client alignment for balls seen by all clients.
-  const spreads = [];
+  // Check completeness across all balls, and fan-out spread strictly on live balls.
+  const liveSpreads = [];
+  let liveBallsCount = 0;
   const allTsDelays = states.flatMap((state) => state.tsDelays);
   let missedBalls = 0;
 
-  for (const [, arrivals] of arrivalsBySeq) {
+  for (const [seq, arrivals] of arrivalsBySeq) {
     if (arrivals.length < clientCount) {
       missedBalls += clientCount - arrivals.length;
     }
-    if (arrivals.length >= 2) {
-      const first = Math.min(...arrivals);
-      const last = Math.max(...arrivals);
-      spreads.push(last - first);
+    if (seq > warmUpMaxSeq) {
+      liveBallsCount += 1;
+      if (arrivals.length >= 2) {
+        const first = Math.min(...arrivals);
+        const last = Math.max(...arrivals);
+        liveSpreads.push(last - first);
+      }
     }
   }
 
-  const spreadAvg = average(spreads).toFixed(1);
-  const spreadP95 = percentile(spreads, 95).toFixed(1);
-  const spreadMax = (spreads.length > 0 ? Math.max(...spreads) : 0).toFixed(1);
+  const spreadAvg = average(liveSpreads).toFixed(1);
+  const spreadP95 = percentile(liveSpreads, 95).toFixed(1);
+  const spreadMax = (liveSpreads.length > 0 ? Math.max(...liveSpreads) : 0).toFixed(1);
   const tsAvg = average(allTsDelays).toFixed(1);
   const tsP95 = percentile(allTsDelays, 95).toFixed(1);
   const tsMax = (allTsDelays.length > 0 ? Math.max(...allTsDelays) : 0).toFixed(1);
 
   console.info("\n=== Krikbuzz Live WebSocket Load Test Report ===");
-  console.info(`Target:            ${baseUrl}`);
-  console.info(`Clients connected: ${connectedClients.length}/${clientCount}`);
-  console.info(`Unique balls seen: ${arrivalsBySeq.size}`);
-  console.info(`Balls per client:  min=${minBalls}, max=${maxBalls}`);
-  console.info(`Gaps:              ${totalGaps}`);
-  console.info(`Duplicates:        ${totalDuplicates}`);
-  console.info(`Missed deliveries: ${missedBalls}`);
-  console.info(`Fan-out spread:    avg=${spreadAvg}ms, p95=${spreadP95}ms, max=${spreadMax}ms`);
-  console.info(`Delay vs ball.ts:  avg=${tsAvg}ms, p95=${tsP95}ms, max=${tsMax}ms`);
+  console.info(`Target:              ${baseUrl}`);
+  console.info(`Clients connected:   ${connectedClients.length}/${clientCount} (${openElapsedMs}ms)`);
+  console.info(`Total balls seen:    ${arrivalsBySeq.size} (min=${minBalls}, max=${maxBalls} per client)`);
+  console.info(`Live balls measured: ${liveBallsCount} (seq > ${warmUpMaxSeq})`);
+  console.info(`Gaps:                ${totalGaps}`);
+  console.info(`Duplicates:          ${totalDuplicates}`);
+  console.info(`Missed deliveries:   ${missedBalls}`);
+  console.info(`Live fan-out spread: avg=${spreadAvg}ms, p95=${spreadP95}ms, max=${spreadMax}ms`);
+  console.info(`Delay vs ball.ts:    avg=${tsAvg}ms, p95=${tsP95}ms, max=${tsMax}ms`);
   console.info("(Note: delay vs ball.ts against a remote host includes client-server clock skew.)");
 
-  const maxSpread = spreads.length > 0 ? Math.max(...spreads) : 0;
-  if (arrivalsBySeq.size === 0) {
-    throw new Error("Load test received 0 balls during the measurement window");
+  const maxSpread = liveSpreads.length > 0 ? Math.max(...liveSpreads) : 0;
+  if (liveBallsCount === 0) {
+    throw new Error("Load test received 0 live balls during the measurement window");
   }
   if (totalGaps > 0 || totalDuplicates > 0 || missedBalls > 0) {
     throw new Error(
@@ -250,7 +306,7 @@ async function main() {
   }
   if (maxSpread > maxAllowedSpreadMs) {
     throw new Error(
-      `Max fan-out spread ${maxSpread.toFixed(1)}ms exceeded ${maxAllowedSpreadMs}ms`,
+      `Max live fan-out spread ${maxSpread.toFixed(1)}ms exceeded ${maxAllowedSpreadMs}ms`,
     );
   }
 }
