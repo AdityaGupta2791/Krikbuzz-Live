@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
+import type { AuthSession } from "../api/auth.js";
 import { useMatchSocket } from "../hooks/useMatchSocket.js";
 import type { MatchConnection } from "../hooks/useMatchSocket.js";
 import type { BallMessage, ScorecardInnings } from "../api/match.js";
+import { PredictPanel } from "./PredictPanel.js";
 
-type MatchTab = "live" | "scorecard";
+type MatchTab = "live" | "scorecard" | "predict";
+const MATCH_TABS: readonly MatchTab[] = ["live", "scorecard", "predict"];
+const MATCH_TAB_LABELS: Record<MatchTab, string> = {
+  live: "Live",
+  scorecard: "Scorecard",
+  predict: "Predict",
+};
 
 function formatDeliveryOver(ball: BallMessage): string {
   return `${Math.max(0, ball.over - 1)}.${ball.ball}`;
@@ -345,11 +353,22 @@ function ScorecardPanel({
   );
 }
 
-export function MatchCentre({ matchId }: { matchId: string }) {
+export function MatchCentre({
+  matchId,
+  session,
+  onUnauthorized,
+  onNavigate,
+}: {
+  matchId: string;
+  session: AuthSession | null;
+  onUnauthorized: () => void;
+  onNavigate: (route: "/login" | "/signup") => void;
+}) {
   const [tab, setTab] = useState<MatchTab>("live");
   const {
     detail,
     balls,
+    leaderboard,
     loading,
     error,
     connection,
@@ -419,55 +438,44 @@ export function MatchCentre({ matchId }: { matchId: string }) {
         wickets={detail.score.wickets}
       />
       <div className="mt-5 sm:mt-7">
-        <div className="grid grid-cols-2 rounded-xl border border-white/10 bg-white/[0.025] p-1" role="tablist" aria-label="Match centre views">
-          <button
-            aria-controls="match-panel-live"
-            aria-selected={tab === "live"}
-            className={`rounded-lg px-3 py-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b] ${tab === "live" ? "bg-white/[0.09] text-white" : "text-white/50 hover:text-white/80"}`}
-            id="match-tab-live"
-            tabIndex={tab === "live" ? 0 : -1}
-            onClick={() => setTab("live")}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowRight" || event.key === "End") {
+        <div className="grid grid-cols-3 rounded-xl border border-white/10 bg-white/[0.025] p-1" role="tablist" aria-label="Match centre views">
+          {MATCH_TABS.map((item, index) => (
+            <button
+              aria-controls={`match-panel-${item}`}
+              aria-selected={tab === item}
+              className={`rounded-lg px-2 py-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b] ${tab === item ? "bg-white/[0.09] text-white" : "text-white/50 hover:text-white/80"}`}
+              id={`match-tab-${item}`}
+              key={item}
+              tabIndex={tab === item ? 0 : -1}
+              onClick={() => setTab(item)}
+              onKeyDown={(event) => {
+                let targetIndex: number | null = null;
+                if (event.key === "ArrowRight") {
+                  targetIndex = (index + 1) % MATCH_TABS.length;
+                } else if (event.key === "ArrowLeft") {
+                  targetIndex = (index - 1 + MATCH_TABS.length) % MATCH_TABS.length;
+                } else if (event.key === "Home") {
+                  targetIndex = 0;
+                } else if (event.key === "End") {
+                  targetIndex = MATCH_TABS.length - 1;
+                }
+                if (targetIndex === null) {
+                  return;
+                }
+                const nextTab = MATCH_TABS[targetIndex];
+                if (!nextTab) {
+                  return;
+                }
                 event.preventDefault();
-                setTab("scorecard");
-                document.getElementById("match-tab-scorecard")?.focus();
-              }
-              if (event.key === "Home") {
-                event.preventDefault();
-                setTab("live");
-                document.getElementById("match-tab-live")?.focus();
-              }
-            }}
-            role="tab"
-            type="button"
-          >
-            Live
-          </button>
-          <button
-            aria-controls="match-panel-scorecard"
-            aria-selected={tab === "scorecard"}
-            className={`rounded-lg px-3 py-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b] ${tab === "scorecard" ? "bg-white/[0.09] text-white" : "text-white/50 hover:text-white/80"}`}
-            id="match-tab-scorecard"
-            tabIndex={tab === "scorecard" ? 0 : -1}
-            onClick={() => setTab("scorecard")}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowLeft" || event.key === "Home") {
-                event.preventDefault();
-                setTab("live");
-                document.getElementById("match-tab-live")?.focus();
-              }
-              if (event.key === "End") {
-                event.preventDefault();
-                setTab("scorecard");
-                document.getElementById("match-tab-scorecard")?.focus();
-              }
-            }}
-            role="tab"
-            type="button"
-          >
-            Scorecard
-          </button>
+                setTab(nextTab);
+                document.getElementById(`match-tab-${nextTab}`)?.focus();
+              }}
+              role="tab"
+              type="button"
+            >
+              {MATCH_TAB_LABELS[item]}
+            </button>
+          ))}
         </div>
         <div className="mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.018] p-4 sm:mt-6 sm:p-6">
           <div hidden={tab !== "live"}>
@@ -480,6 +488,17 @@ export function MatchCentre({ matchId }: { matchId: string }) {
               loading={scorecardLoading}
               onRefresh={() => void refreshScorecard()}
               result={detail.scorecard.result}
+            />
+          </div>
+          <div hidden={tab !== "predict"}>
+            <PredictPanel
+              lastBallKey={`${detail.match.cycle}-${detail.match.innings}-${detail.match.status}-${balls.at(-1)?.over ?? 0}-${balls.at(-1)?.ball === 6 && balls.at(-1)?.legal ? "end" : "mid"}`}
+              liveLeaderboard={leaderboard}
+              matchCycle={detail.match.cycle}
+              matchId={matchId}
+              onNavigate={onNavigate}
+              onUnauthorized={onUnauthorized}
+              session={session}
             />
           </div>
         </div>

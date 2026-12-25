@@ -83,7 +83,7 @@ export class BallService {
 
   async recordNext(matchId: string): Promise<BallMessage> {
     return this.enqueue(matchId, async () => {
-      const ball = await this.repository.recordNextBall(matchId, (row) => {
+      const { ball, leaderboard } = await this.repository.recordNextBall(matchId, (row) => {
         const shouldWrap =
           row.scriptPos >= this.script.deliveries.length || row.state.status === "completed";
         const cycle = shouldWrap ? row.cycle + 1 : row.cycle;
@@ -128,10 +128,18 @@ export class BallService {
           scriptPos: scriptPos + 1,
           state: nextState,
           ball: message,
+          scoreOver: outcome.overEnded || outcome.inningsEnded,
         };
       });
 
       await this.eventBus.publish(ball);
+      if (leaderboard !== null) {
+        await this.eventBus.publish({
+          type: "leaderboard",
+          matchId: ball.matchId,
+          leaderboard,
+        });
+      }
       return ball;
     });
   }

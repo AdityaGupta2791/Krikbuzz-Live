@@ -14,6 +14,7 @@ import {
   type MatchSeed,
   type MatchSummary,
   type NextBallUpdate,
+  type RecordBallResult,
   toMatchSummary,
 } from "../src/repositories/matchRepository.js";
 import { BallService } from "../src/services/ballService.js";
@@ -68,7 +69,7 @@ class DelayedMemoryMatchRepository implements MatchRepository {
   async recordNextBall(
     matchId: string,
     buildNext: (row: MatchRow) => NextBallUpdate,
-  ): Promise<BallMessage> {
+  ): Promise<RecordBallResult> {
     const row = this.matches.get(matchId);
     if (!row) {
       throw new AppError(404, "MATCH_NOT_FOUND", `Match "${matchId}" was not found`);
@@ -88,7 +89,7 @@ class DelayedMemoryMatchRepository implements MatchRepository {
       state: structuredClone(update.state),
     });
 
-    return storedBall;
+    return { ball: storedBall, leaderboard: null };
   }
 
   async deleteBallsOlderThanHours(): Promise<number> {

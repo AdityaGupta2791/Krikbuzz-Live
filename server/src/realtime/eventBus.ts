@@ -1,6 +1,13 @@
+import type { LeaderboardEntry } from "../cricket/predictions.js";
 import type { BallMessage } from "../cricket/types.js";
 
-export type MatchEvent = BallMessage;
+export interface LeaderboardMessage {
+  type: "leaderboard";
+  matchId: string;
+  leaderboard: LeaderboardEntry[];
+}
+
+export type MatchEvent = BallMessage | LeaderboardMessage;
 
 export type MatchEventHandler = (event: MatchEvent) => void;
 

@@ -3,14 +3,17 @@ import { createApp } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { AuthController } from "./controllers/authController.js";
 import { MatchController } from "./controllers/matchController.js";
+import { PredictionController } from "./controllers/predictionController.js";
 import { createPool } from "./db/pool.js";
 import { runMigrations } from "./db/migrations.js";
 import { InMemoryEventBus } from "./realtime/eventBus.js";
 import { createWsServer } from "./realtime/wsServer.js";
 import { PostgresMatchRepository } from "./repositories/matchRepository.js";
+import { PostgresPredictionRepository } from "./repositories/predictionRepository.js";
 import { PostgresUserRepository } from "./repositories/userRepository.js";
 import { AuthService } from "./services/authService.js";
 import { BallService } from "./services/ballService.js";
+import { PredictionService } from "./services/predictionService.js";
 import { RetentionJob } from "./simulator/retentionJob.js";
 import { DEMO_MATCH_ID, generateDemoScript } from "./simulator/scriptGenerator.js";
 import { SimulatorTicker } from "./simulator/ticker.js";
@@ -22,6 +25,10 @@ async function startServer(): Promise<void> {
   const eventBus = new InMemoryEventBus();
   const script = generateDemoScript();
   const ballService = new BallService(new PostgresMatchRepository(pool), eventBus, script);
+  const predictionService = new PredictionService(
+    new PostgresPredictionRepository(pool),
+    script.finalOver,
+  );
 
   try {
     await runMigrations(pool);
@@ -35,6 +42,7 @@ async function startServer(): Promise<void> {
   const app = createApp({
     authController: new AuthController(authService),
     matchController: new MatchController(ballService),
+    predictionController: new PredictionController(predictionService),
     jwtSecret: config.JWT_SECRET,
   });
   const server = createServer(app);

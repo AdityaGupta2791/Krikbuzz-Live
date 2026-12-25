@@ -168,7 +168,12 @@ export default function App() {
           </div>
         </header>
 
-        <MatchCentre matchId="demo" />
+        <MatchCentre
+          matchId="demo"
+          onNavigate={navigate}
+          onUnauthorized={logout}
+          session={session}
+        />
 
         <footer className="flex items-center justify-between border-t border-white/10 py-5 text-[0.65rem] uppercase tracking-[0.18em] text-white/35 sm:hidden" aria-live="polite">
           <span>Krikbuzz Live</span>

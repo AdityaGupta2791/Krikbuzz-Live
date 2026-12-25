@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ballMessageSchema, getBallsSince, getMatchDetail } from "../api/match.js";
 import type { BallMessage, MatchDetail } from "../api/match.js";
+import { leaderboardMessageSchema } from "../api/predictions.js";
+import type { LeaderboardEntry } from "../api/predictions.js";
 
 export type MatchConnection = "connecting" | "live" | "reconnecting" | "catching-up";
 
 interface MatchSocketState {
   detail: MatchDetail | null;
   balls: BallMessage[];
+  leaderboard: LeaderboardEntry[] | null;
   loading: boolean;
   error: string | null;
   connection: MatchConnection;
@@ -31,6 +34,7 @@ function getWebSocketUrl(matchId: string, since: number): URL {
 export function useMatchSocket(matchId: string): MatchSocketState {
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [balls, setBalls] = useState<BallMessage[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [connection, setConnection] = useState<MatchConnection>("connecting");
@@ -237,6 +241,11 @@ export function useMatchSocket(matchId: string): MatchSocketState {
         } catch {
           return;
         }
+        const leaderboardParsed = leaderboardMessageSchema.safeParse(raw);
+        if (leaderboardParsed.success) {
+          setLeaderboard(leaderboardParsed.data.leaderboard);
+          return;
+        }
         const parsed = ballMessageSchema.safeParse(raw);
         if (!parsed.success || parsed.data.matchId !== matchId || parsed.data.seq <= sequence) {
           return;
@@ -344,6 +353,7 @@ export function useMatchSocket(matchId: string): MatchSocketState {
   return {
     detail,
     balls,
+    leaderboard,
     loading,
     error,
     connection,

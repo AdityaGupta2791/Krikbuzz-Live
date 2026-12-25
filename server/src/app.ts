@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import express from "express";
 import { AuthController } from "./controllers/authController.js";
 import { MatchController } from "./controllers/matchController.js";
+import { PredictionController } from "./controllers/predictionController.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { createAuthRoutes } from "./routes/authRoutes.js";
 import { createMatchRoutes } from "./routes/matchRoutes.js";
@@ -11,6 +12,7 @@ export interface AppOptions {
   clientDistPath?: string;
   authController?: AuthController;
   matchController?: MatchController;
+  predictionController?: PredictionController;
   jwtSecret?: string;
 }
 
@@ -32,7 +34,14 @@ export function createApp(options: AppOptions = {}) {
     if (!options.jwtSecret) {
       throw new Error("jwtSecret is required when matchController is provided");
     }
-    app.use("/api/matches", createMatchRoutes(options.matchController, options.jwtSecret));
+    app.use(
+      "/api/matches",
+      createMatchRoutes(
+        options.matchController,
+        options.jwtSecret,
+        options.predictionController,
+      ),
+    );
   }
 
   const clientIndexPath = resolve(clientDistPath, "index.html");

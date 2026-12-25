@@ -8,6 +8,12 @@ import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
 import { AuthController } from "../src/controllers/authController.js";
 import { MatchController } from "../src/controllers/matchController.js";
+import { PredictionController } from "../src/controllers/predictionController.js";
+import {
+  adjacentBuckets,
+  bucketForRuns,
+  scorePrediction,
+} from "../src/cricket/predictions.js";
 import { summarizeBalls } from "../src/cricket/rules.js";
 import type { BallMessage } from "../src/cricket/types.js";
 import { runMigrations } from "../src/db/migrations.js";
@@ -15,9 +21,11 @@ import { createPool } from "../src/db/pool.js";
 import { AppError } from "../src/errors/appError.js";
 import { InMemoryEventBus } from "../src/realtime/eventBus.js";
 import { PostgresMatchRepository } from "../src/repositories/matchRepository.js";
+import { PostgresPredictionRepository } from "../src/repositories/predictionRepository.js";
 import { PostgresUserRepository } from "../src/repositories/userRepository.js";
 import { AuthService } from "../src/services/authService.js";
 import { BallService } from "../src/services/ballService.js";
+import { PredictionService } from "../src/services/predictionService.js";
 import { RetentionJob } from "../src/simulator/retentionJob.js";
 import {
   DEMO_MATCH_ID,
@@ -98,7 +106,9 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     pool = createPool(config);
 
     // Reset only application tables so fresh migrations and RLS are verified cleanly.
-    await pool.query("DROP TABLE IF EXISTS balls, matches, users, schema_migrations CASCADE");
+    await pool.query(
+      "DROP TABLE IF EXISTS predictions, balls, matches, users, schema_migrations CASCADE",
+    );
 
     userRepository = new PostgresUserRepository(pool);
     matchRepository = new PostgresMatchRepository(pool);
@@ -108,6 +118,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
 
   afterAll(async () => {
     if (pool) {
+      await pool.query("DELETE FROM predictions").catch(() => undefined);
       await pool.query("DELETE FROM balls").catch(() => undefined);
       await pool.query("DELETE FROM matches").catch(() => undefined);
       await pool.query("DELETE FROM users").catch(() => undefined);
@@ -119,7 +130,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     await runMigrations(pool, migrationsDirectory);
     await runMigrations(pool, migrationsDirectory);
 
-    const expectedTables = ["schema_migrations", "users", "matches", "balls"];
+    const expectedTables = ["schema_migrations", "users", "matches", "balls", "predictions"];
     const rlsResult = await pool.query<{ relname: string; relrowsecurity: boolean }>(
       `SELECT c.relname, c.relrowsecurity
        FROM pg_class c
@@ -147,6 +158,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     expect(applied.rows.map((row) => row.version)).toEqual([
       "001_users.sql",
       "002_matches_and_balls.sql",
+      "003_predictions.sql",
     ]);
   }, 60_000);
 
@@ -327,4 +339,105 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     const remaining = await matchRepository.getBallsSince(DEMO_MATCH_ID, 0);
     expect(remaining.map((ball) => ball.seq)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14]);
   }, 30_000);
+
+  it("enforces prediction locks, unique constraint, atomic scoring, leaderboard, and next-cycle target in Postgres", async () => {
+    const predictionEventBus = new InMemoryEventBus();
+    const predictionBallService = new BallService(matchRepository, predictionEventBus, script);
+    const predictionRepo = new PostgresPredictionRepository(pool);
+    const predictionService = new PredictionService(predictionRepo, script.finalOver);
+    const app = createApp({
+      authController: new AuthController(authService),
+      matchController: new MatchController(predictionBallService),
+      predictionController: new PredictionController(predictionService),
+      jwtSecret,
+    });
+
+    const fanA = (
+      await request(app).post("/api/auth/signup").send({
+        email: "pred-a@example.com",
+        password: "password123",
+        name: "Alpha Fan",
+      })
+    ).body as AuthResponse;
+    const fanB = (
+      await request(app).post("/api/auth/signup").send({
+        email: "pred-b@example.com",
+        password: "password123",
+        name: "Beta Fan",
+      })
+    ).body as AuthResponse;
+
+    // Cycle 2 is currently at innings 1, over 1, ball 1 (last ball seq 14).
+    const locked = await request(app)
+      .post(`/api/matches/${DEMO_MATCH_ID}/predictions`)
+      .set("Authorization", `Bearer ${fanA.token}`)
+      .send({ innings: 1, over: 1, bucket: "6-10" });
+    expect(locked.status).toBe(409);
+    expect(locked.body.error.code).toBe("OVER_LOCKED");
+
+    const pickA = await request(app)
+      .post(`/api/matches/${DEMO_MATCH_ID}/predictions`)
+      .set("Authorization", `Bearer ${fanA.token}`)
+      .send({ innings: 1, over: 2, bucket: "6-10" });
+    expect(pickA.status).toBe(201);
+
+    const dupA = await request(app)
+      .post(`/api/matches/${DEMO_MATCH_ID}/predictions`)
+      .set("Authorization", `Bearer ${fanA.token}`)
+      .send({ innings: 1, over: 2, bucket: "0-5" });
+    expect(dupA.status).toBe(409);
+    expect(dupA.body.error.code).toBe("ALREADY_PREDICTED");
+
+    const pickB = await request(app)
+      .post(`/api/matches/${DEMO_MATCH_ID}/predictions`)
+      .set("Authorization", `Bearer ${fanB.token}`)
+      .send({ innings: 1, over: 2, bucket: "0-5" });
+    expect(pickB.status).toBe(201);
+
+    const leaderboardEvents: Array<{ type: string; leaderboard: unknown[] }> = [];
+    predictionEventBus.subscribe(DEMO_MATCH_ID, (event) => {
+      if (event.type === "leaderboard") {
+        leaderboardEvents.push(event);
+      }
+    });
+
+    // Advance until cycle 2 innings 1 over 2 finishes.
+    let over2Runs = 0;
+    while (true) {
+      const ball = await predictionBallService.recordNext(DEMO_MATCH_ID);
+      if (ball.cycle === 2 && ball.innings === 1 && ball.over === 2) {
+        over2Runs += ball.totalRuns;
+      }
+      if (ball.cycle === 2 && ball.innings === 1 && ball.over === 2 && ball.legal && ball.ball === 6) {
+        break;
+      }
+    }
+
+    const expectedA = scorePrediction("6-10", over2Runs);
+    const expectedB = scorePrediction("0-5", over2Runs);
+    expect(bucketForRuns(over2Runs)).toBeTruthy();
+    expect(adjacentBuckets("6-10")).toEqual(["0-5", "11+"]);
+
+    expect(leaderboardEvents).toHaveLength(1);
+    expect(leaderboardEvents[0]).not.toHaveProperty("seq");
+
+    const board = await request(app).get(`/api/matches/${DEMO_MATCH_ID}/leaderboard`);
+    expect(board.status).toBe(200);
+    const entries = board.body.leaderboard as Array<{
+      userId: string;
+      points: number;
+      predictions: number;
+    }>;
+    expect(entries.find((e) => e.userId === fanA.user.id)?.points).toBe(expectedA);
+    expect(entries.find((e) => e.userId === fanB.user.id)?.points).toBe(expectedB);
+
+    // Record another ball in over 3 and verify over 2 predictions remain unchanged.
+    await predictionBallService.recordNext(DEMO_MATCH_ID);
+    const mineA = await request(app)
+      .get(`/api/matches/${DEMO_MATCH_ID}/predictions/me`)
+      .set("Authorization", `Bearer ${fanA.token}`);
+    expect(mineA.status).toBe(200);
+    expect(mineA.body.predictions[0].points).toBe(expectedA);
+    expect(mineA.body.nextOver).toEqual({ cycle: 2, innings: 1, over: 4 });
+  }, 60_000);
 });

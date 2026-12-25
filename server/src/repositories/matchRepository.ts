@@ -1,4 +1,9 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import {
+  adjacentBuckets,
+  bucketForRuns,
+  type LeaderboardEntry,
+} from "../cricket/predictions.js";
 import { buildScoreSummary } from "../cricket/rules.js";
 import type {
   BallMessage,
@@ -51,6 +56,12 @@ export interface NextBallUpdate {
   scriptPos: number;
   state: MatchState;
   ball: BallMessage;
+  scoreOver?: boolean;
+}
+
+export interface RecordBallResult {
+  ball: BallMessage;
+  leaderboard: LeaderboardEntry[] | null;
 }
 
 export interface MatchRepository {
@@ -62,8 +73,43 @@ export interface MatchRepository {
   recordNextBall(
     matchId: string,
     buildNext: (row: MatchRow) => NextBallUpdate,
-  ): Promise<BallMessage>;
+  ): Promise<RecordBallResult>;
   deleteBallsOlderThanHours(hours: number): Promise<number>;
+}
+
+interface RawLeaderboardRow {
+  user_id: string;
+  name: string;
+  points: number;
+  predictions: number;
+}
+
+export async function queryLeaderboard(
+  queryable: Pick<Pool | PoolClient, "query">,
+  matchId: string,
+): Promise<LeaderboardEntry[]> {
+  const result = await queryable.query<RawLeaderboardRow>(
+    `SELECT
+       p.user_id,
+       u.name,
+       SUM(p.points)::int AS points,
+       COUNT(*)::int AS predictions,
+       COUNT(*) FILTER (WHERE p.points = 10)::int AS exact_hits
+     FROM predictions p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.match_id = $1 AND p.points IS NOT NULL
+     GROUP BY p.user_id, u.name
+     ORDER BY points DESC, exact_hits DESC, u.name ASC
+     LIMIT 50`,
+    [matchId],
+  );
+  return result.rows.map((row, index) => ({
+    rank: index + 1,
+    userId: row.user_id,
+    name: row.name,
+    points: row.points,
+    predictions: row.predictions,
+  }));
 }
 
 interface RawMatchRow {
@@ -178,7 +224,7 @@ export class PostgresMatchRepository implements MatchRepository {
   async recordNextBall(
     matchId: string,
     buildNext: (row: MatchRow) => NextBallUpdate,
-  ): Promise<BallMessage> {
+  ): Promise<RecordBallResult> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -229,8 +275,46 @@ export class PostgresMatchRepository implements MatchRepository {
         ],
       );
 
+      let leaderboard: LeaderboardEntry[] | null = null;
+      if (update.scoreOver) {
+        const totalResult = await client.query<{ total_runs: number }>(
+          `SELECT COALESCE(SUM((payload->>'totalRuns')::int), 0)::int AS total_runs
+           FROM balls
+           WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over_no = $4`,
+          [matchId, update.ball.cycle, update.ball.innings, update.ball.over],
+        );
+        const totalRuns = totalResult.rows[0]?.total_runs ?? 0;
+        const actualBucket = bucketForRuns(totalRuns);
+        const adjacent = adjacentBuckets(actualBucket);
+
+        const scored = await client.query(
+          `UPDATE predictions
+           SET points = CASE
+             WHEN bucket = $5 THEN 10
+             WHEN bucket = ANY($6::text[]) THEN 3
+             ELSE 0
+           END
+           WHERE match_id = $1
+             AND cycle = $2
+             AND innings = $3
+             AND over_no = $4
+             AND points IS NULL`,
+          [
+            matchId,
+            update.ball.cycle,
+            update.ball.innings,
+            update.ball.over,
+            actualBucket,
+            adjacent,
+          ],
+        );
+        if ((scored.rowCount ?? 0) > 0) {
+          leaderboard = await queryLeaderboard(client, matchId);
+        }
+      }
+
       await client.query("COMMIT");
-      return update.ball;
+      return { ball: update.ball, leaderboard };
     } catch (error: unknown) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
