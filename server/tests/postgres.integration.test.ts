@@ -1,0 +1,330 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
+import type { AuthResponse } from "../src/auth/types.js";
+import { createApp } from "../src/app.js";
+import { loadConfig } from "../src/config/env.js";
+import { AuthController } from "../src/controllers/authController.js";
+import { MatchController } from "../src/controllers/matchController.js";
+import { summarizeBalls } from "../src/cricket/rules.js";
+import type { BallMessage } from "../src/cricket/types.js";
+import { runMigrations } from "../src/db/migrations.js";
+import { createPool } from "../src/db/pool.js";
+import { AppError } from "../src/errors/appError.js";
+import { InMemoryEventBus } from "../src/realtime/eventBus.js";
+import { PostgresMatchRepository } from "../src/repositories/matchRepository.js";
+import { PostgresUserRepository } from "../src/repositories/userRepository.js";
+import { AuthService } from "../src/services/authService.js";
+import { BallService } from "../src/services/ballService.js";
+import { RetentionJob } from "../src/simulator/retentionJob.js";
+import {
+  DEMO_MATCH_ID,
+  generateDemoScript,
+} from "../src/simulator/scriptGenerator.js";
+
+const jwtSecret = "postgres-integration-test-secret-with-at-least-32-chars";
+const migrationsDirectory = resolve(process.cwd(), "migrations");
+
+function readDotEnvValue(key: string): string | undefined {
+  try {
+    const content = readFileSync(resolve(process.cwd(), "../.env"), "utf8");
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) {
+        continue;
+      }
+      const prefix = `${key}=`;
+      if (line.startsWith(prefix)) {
+        return line
+          .slice(prefix.length)
+          .trim()
+          .replace(/^(['"])(.*)\1$/, "$2");
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function resolveTestDatabaseUrl(): string | null {
+  const testUrl = process.env.TEST_DATABASE_URL ?? readDotEnvValue("TEST_DATABASE_URL");
+  if (!testUrl || testUrl.includes("replace-me")) {
+    return null;
+  }
+
+  const prodUrl = process.env.DATABASE_URL ?? readDotEnvValue("DATABASE_URL");
+  if (prodUrl && testUrl === prodUrl) {
+    throw new Error("Refusing to run integration tests: TEST_DATABASE_URL equals DATABASE_URL");
+  }
+
+  if (prodUrl && /^postgres(ql)?:\/\//.test(prodUrl) && /^postgres(ql)?:\/\//.test(testUrl)) {
+    const prodParsed = new URL(prodUrl);
+    const testParsed = new URL(testUrl);
+    if (
+      prodParsed.host === testParsed.host &&
+      prodParsed.port === testParsed.port &&
+      prodParsed.pathname === testParsed.pathname
+    ) {
+      throw new Error(
+        "Refusing to run integration tests: TEST_DATABASE_URL points to the same database as DATABASE_URL",
+      );
+    }
+  }
+
+  return testUrl;
+}
+
+const testDatabaseUrl = resolveTestDatabaseUrl();
+
+describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
+  let pool: Pool;
+  let userRepository: PostgresUserRepository;
+  let matchRepository: PostgresMatchRepository;
+  let authService: AuthService;
+  let ballService: BallService;
+  const script = generateDemoScript();
+
+  beforeAll(async () => {
+    const config = loadConfig({
+      NODE_ENV: "test",
+      DATABASE_URL: testDatabaseUrl ?? "",
+      JWT_SECRET: jwtSecret,
+      ADMIN_EMAIL: "admin@test.local",
+      ADMIN_PASSWORD: "admin-password-123",
+    });
+    pool = createPool(config);
+
+    // Reset only application tables so fresh migrations and RLS are verified cleanly.
+    await pool.query("DROP TABLE IF EXISTS balls, matches, users, schema_migrations CASCADE");
+
+    userRepository = new PostgresUserRepository(pool);
+    matchRepository = new PostgresMatchRepository(pool);
+    authService = new AuthService(userRepository, jwtSecret);
+    ballService = new BallService(matchRepository, new InMemoryEventBus(), script);
+  }, 60_000);
+
+  afterAll(async () => {
+    if (pool) {
+      await pool.query("DELETE FROM balls").catch(() => undefined);
+      await pool.query("DELETE FROM matches").catch(() => undefined);
+      await pool.query("DELETE FROM users").catch(() => undefined);
+      await pool.end();
+    }
+  }, 30_000);
+
+  it("applies migrations idempotently and enables RLS with no policies on every table", async () => {
+    await runMigrations(pool, migrationsDirectory);
+    await runMigrations(pool, migrationsDirectory);
+
+    const expectedTables = ["schema_migrations", "users", "matches", "balls"];
+    const rlsResult = await pool.query<{ relname: string; relrowsecurity: boolean }>(
+      `SELECT c.relname, c.relrowsecurity
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relname = ANY($1::text[])
+       ORDER BY c.relname ASC`,
+      [expectedTables],
+    );
+    expect(rlsResult.rows).toHaveLength(expectedTables.length);
+    for (const row of rlsResult.rows) {
+      expect(row.relrowsecurity).toBe(true);
+    }
+
+    const policiesResult = await pool.query<{ tablename: string; policyname: string }>(
+      `SELECT tablename, policyname
+       FROM pg_policies
+       WHERE schemaname = 'public' AND tablename = ANY($1::text[])`,
+      [expectedTables],
+    );
+    expect(policiesResult.rows).toEqual([]);
+
+    const applied = await pool.query<{ version: string }>(
+      "SELECT version FROM schema_migrations ORDER BY version ASC",
+    );
+    expect(applied.rows.map((row) => row.version)).toEqual([
+      "001_users.sql",
+      "002_matches_and_balls.sql",
+    ]);
+  }, 60_000);
+
+  it("exercises PostgresUserRepository CRUD, duplicate 409, and admin upsert", async () => {
+    const fan = await userRepository.createFan({
+      email: "pg-fan@example.com",
+      name: "PG Fan",
+      passwordHash: "hash-fan-1",
+    });
+    expect(fan).toMatchObject({ email: "pg-fan@example.com", name: "PG Fan", role: "fan" });
+    expect(fan).not.toHaveProperty("passwordHash");
+
+    const found = await userRepository.findByEmail("pg-fan@example.com");
+    expect(found).toMatchObject({
+      id: fan.id,
+      email: "pg-fan@example.com",
+      name: "PG Fan",
+      role: "fan",
+      passwordHash: "hash-fan-1",
+    });
+
+    await expect(
+      userRepository.createFan({
+        email: "pg-fan@example.com",
+        name: "Duplicate Fan",
+        passwordHash: "hash-fan-2",
+      }),
+    ).rejects.toMatchObject<Partial<AppError>>({
+      statusCode: 409,
+      code: "EMAIL_EXISTS",
+    });
+
+    expect(await userRepository.findByEmail("missing@example.com")).toBeNull();
+
+    await userRepository.upsertAdmin({
+      email: "pg-admin@example.com",
+      name: "Initial Admin",
+      passwordHash: "hash-admin-1",
+    });
+    await userRepository.upsertAdmin({
+      email: "pg-admin@example.com",
+      name: "Updated Admin",
+      passwordHash: "hash-admin-2",
+    });
+
+    const admin = await userRepository.findByEmail("pg-admin@example.com");
+    expect(admin).toMatchObject({
+      email: "pg-admin@example.com",
+      name: "Updated Admin",
+      role: "admin",
+      passwordHash: "hash-admin-2",
+    });
+  }, 30_000);
+
+  it("serializes concurrent FOR UPDATE ball writes with gap-free seq across two BallService instances", async () => {
+    await ballService.ensureDemoMatch();
+    // Ensure repeated ensureDemoMatch is idempotent.
+    await ballService.ensureDemoMatch();
+
+    const secondService = new BallService(matchRepository, new InMemoryEventBus(), script);
+    const writes = await Promise.all([
+      ballService.recordNext(DEMO_MATCH_ID),
+      secondService.recordNext(DEMO_MATCH_ID),
+      ballService.recordNext(DEMO_MATCH_ID),
+      secondService.recordNext(DEMO_MATCH_ID),
+      ballService.recordNext(DEMO_MATCH_ID),
+      secondService.recordNext(DEMO_MATCH_ID),
+      ballService.recordNext(DEMO_MATCH_ID),
+      secondService.recordNext(DEMO_MATCH_ID),
+      ballService.recordNext(DEMO_MATCH_ID),
+      secondService.recordNext(DEMO_MATCH_ID),
+    ]);
+
+    const seqs = writes.map((ball) => ball.seq).sort((a, b) => a - b);
+    expect(seqs).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    const matchRow = await matchRepository.findById(DEMO_MATCH_ID);
+    expect(matchRow?.lastSeq).toBe(10);
+
+    const storedBalls = await matchRepository.getBallsSince(DEMO_MATCH_ID, 0);
+    expect(storedBalls.map((ball) => ball.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    const summed = summarizeBalls(storedBalls);
+    expect(storedBalls[storedBalls.length - 1]?.score).toMatchObject(summed);
+
+    // Calling ensureDemoMatch after balls exist must not reset last_seq.
+    await ballService.ensureDemoMatch();
+    const afterEnsure = await matchRepository.findById(DEMO_MATCH_ID);
+    expect(afterEnsure?.lastSeq).toBe(10);
+  }, 60_000);
+
+  it("serves balls?since and enforces auth/roles end-to-end against Postgres", async () => {
+    await authService.seedAdmin("admin@test.local", "admin-password-123");
+    const app = createApp({
+      authController: new AuthController(authService),
+      matchController: new MatchController(ballService),
+      jwtSecret,
+    });
+
+    const fanSignup = await request(app).post("/api/auth/signup").send({
+      email: "api-fan@example.com",
+      password: "secret-password",
+      name: "API Fan",
+      role: "admin",
+    });
+    expect(fanSignup.status).toBe(201);
+    const fanSession = fanSignup.body as AuthResponse;
+    expect(fanSession.user.role).toBe("fan");
+
+    const adminLogin = await request(app).post("/api/auth/login").send({
+      email: "admin@test.local",
+      password: "admin-password-123",
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminSession = adminLogin.body as AuthResponse;
+    expect(adminSession.user.role).toBe("admin");
+
+    await request(app).post(`/api/matches/${DEMO_MATCH_ID}/simulate`).expect(401);
+    await request(app)
+      .post(`/api/matches/${DEMO_MATCH_ID}/simulate`)
+      .set("Authorization", `Bearer ${fanSession.token}`)
+      .expect(403);
+
+    const simulated = await request(app)
+      .post(`/api/matches/${DEMO_MATCH_ID}/simulate`)
+      .set("Authorization", `Bearer ${adminSession.token}`)
+      .send({ balls: 3 });
+    expect(simulated.status).toBe(200);
+    expect((simulated.body.balls as BallMessage[]).map((ball) => ball.seq)).toEqual([11, 12, 13]);
+
+    const since8 = await request(app).get(`/api/matches/${DEMO_MATCH_ID}/balls?since=8`);
+    expect(since8.status).toBe(200);
+    expect((since8.body.balls as BallMessage[]).map((ball) => ball.seq)).toEqual([
+      9, 10, 11, 12, 13,
+    ]);
+
+    const list = await request(app).get("/api/matches");
+    expect(list.status).toBe(200);
+    expect(list.body.matches[0]).toMatchObject({ id: DEMO_MATCH_ID, lastSeq: 13 });
+  }, 60_000);
+
+  it("wraps to cycle 2 without resetting seq when reaching the end of the script", async () => {
+    const endPos = script.deliveries.length;
+    await pool.query(
+      "UPDATE matches SET script_pos = $2 WHERE id = $1",
+      [DEMO_MATCH_ID, endPos],
+    );
+
+    const wrappedBall = await ballService.recordNext(DEMO_MATCH_ID);
+    expect(wrappedBall.cycle).toBe(2);
+    expect(wrappedBall.innings).toBe(1);
+    expect(wrappedBall.over).toBe(1);
+    expect(wrappedBall.ball).toBe(1);
+    expect(wrappedBall.seq).toBe(14);
+
+    const row = await matchRepository.findById(DEMO_MATCH_ID);
+    expect(row?.cycle).toBe(2);
+    expect(row?.scriptPos).toBe(1);
+    expect(row?.lastSeq).toBe(14);
+
+    const allBalls = await matchRepository.getBallsSince(DEMO_MATCH_ID, 0);
+    expect(allBalls.map((ball) => ball.seq)).toEqual(
+      Array.from({ length: 14 }, (_, index) => index + 1),
+    );
+  }, 30_000);
+
+  it("deletes only expired balls during the retention job", async () => {
+    await pool.query(
+      `UPDATE balls
+       SET created_at = now() - interval '3 hours'
+       WHERE match_id = $1 AND seq <= 5`,
+      [DEMO_MATCH_ID],
+    );
+
+    const retentionJob = new RetentionJob(ballService, 2);
+    await retentionJob.runOnce();
+
+    const remaining = await matchRepository.getBallsSince(DEMO_MATCH_ID, 0);
+    expect(remaining.map((ball) => ball.seq)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  }, 30_000);
+});

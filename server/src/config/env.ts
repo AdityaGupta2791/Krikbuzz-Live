@@ -12,6 +12,12 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32),
   ADMIN_EMAIL: z.string().trim().email().toLowerCase(),
   ADMIN_PASSWORD: z.string().min(6),
+  SIMULATOR_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((value) => value === "true"),
+  BALL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(2500),
+  BALL_RETENTION_HOURS: z.coerce.number().int().min(1).max(168).default(2),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

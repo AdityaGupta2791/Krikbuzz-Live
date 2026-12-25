@@ -1,0 +1,49 @@
+import type { BallMessage } from "../cricket/types.js";
+
+export type MatchEvent = BallMessage;
+
+export type MatchEventHandler = (event: MatchEvent) => void;
+
+export interface EventBus {
+  publish(event: MatchEvent): Promise<void>;
+  subscribe(matchId: string, handler: MatchEventHandler): () => void;
+}
+
+export class InMemoryEventBus implements EventBus {
+  private readonly listenersByMatch = new Map<string, Set<MatchEventHandler>>();
+
+  async publish(event: MatchEvent): Promise<void> {
+    const listeners = this.listenersByMatch.get(event.matchId);
+    if (!listeners || listeners.size === 0) {
+      return;
+    }
+
+    for (const handler of listeners) {
+      try {
+        handler(event);
+      } catch (error: unknown) {
+        console.error("EventBus subscriber failed", error);
+      }
+    }
+  }
+
+  subscribe(matchId: string, handler: MatchEventHandler): () => void {
+    let listeners = this.listenersByMatch.get(matchId);
+    if (!listeners) {
+      listeners = new Set();
+      this.listenersByMatch.set(matchId, listeners);
+    }
+    listeners.add(handler);
+
+    return () => {
+      const current = this.listenersByMatch.get(matchId);
+      if (!current) {
+        return;
+      }
+      current.delete(handler);
+      if (current.size === 0) {
+        this.listenersByMatch.delete(matchId);
+      }
+    };
+  }
+}

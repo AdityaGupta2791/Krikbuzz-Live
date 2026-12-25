@@ -2,33 +2,63 @@ import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config/env.js";
 import { AuthController } from "./controllers/authController.js";
+import { MatchController } from "./controllers/matchController.js";
 import { createPool } from "./db/pool.js";
 import { runMigrations } from "./db/migrations.js";
+import { InMemoryEventBus } from "./realtime/eventBus.js";
+import { PostgresMatchRepository } from "./repositories/matchRepository.js";
 import { PostgresUserRepository } from "./repositories/userRepository.js";
 import { AuthService } from "./services/authService.js";
+import { BallService } from "./services/ballService.js";
+import { RetentionJob } from "./simulator/retentionJob.js";
+import { DEMO_MATCH_ID, generateDemoScript } from "./simulator/scriptGenerator.js";
+import { SimulatorTicker } from "./simulator/ticker.js";
 
 async function startServer(): Promise<void> {
   const config = loadConfig();
   const pool = createPool(config);
   const authService = new AuthService(new PostgresUserRepository(pool), config.JWT_SECRET);
+  const eventBus = new InMemoryEventBus();
+  const script = generateDemoScript();
+  const ballService = new BallService(new PostgresMatchRepository(pool), eventBus, script);
 
   try {
     await runMigrations(pool);
     await authService.seedAdmin(config.ADMIN_EMAIL, config.ADMIN_PASSWORD);
+    await ballService.ensureDemoMatch();
   } catch (error: unknown) {
     await pool.end();
     throw error;
   }
 
-  const app = createApp({ authController: new AuthController(authService) });
+  const app = createApp({
+    authController: new AuthController(authService),
+    matchController: new MatchController(ballService),
+    jwtSecret: config.JWT_SECRET,
+  });
   const server = createServer(app);
+  const ticker = new SimulatorTicker(ballService, DEMO_MATCH_ID, config.BALL_INTERVAL_MS);
+  const retentionJob = new RetentionJob(ballService, config.BALL_RETENTION_HOURS);
+
   server.listen(config.PORT, "0.0.0.0", () => {
     console.info(`Krikbuzz Live server listening on port ${config.PORT}`);
+    if (config.SIMULATOR_ENABLED) {
+      ticker.start();
+    }
+    retentionJob.start();
   });
 
+  let shuttingDown = false;
   const shutdown = () => {
-    server.close(() => {
-      void pool.end();
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    retentionJob.stop();
+    void ticker.stop().finally(() => {
+      server.close(() => {
+        void pool.end();
+      });
     });
   };
   process.once("SIGINT", shutdown);

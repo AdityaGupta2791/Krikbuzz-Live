@@ -2,12 +2,16 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import express from "express";
 import { AuthController } from "./controllers/authController.js";
+import { MatchController } from "./controllers/matchController.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { createAuthRoutes } from "./routes/authRoutes.js";
+import { createMatchRoutes } from "./routes/matchRoutes.js";
 
 export interface AppOptions {
   clientDistPath?: string;
   authController?: AuthController;
+  matchController?: MatchController;
+  jwtSecret?: string;
 }
 
 export function createApp(options: AppOptions = {}) {
@@ -22,6 +26,13 @@ export function createApp(options: AppOptions = {}) {
 
   if (options.authController) {
     app.use("/api/auth", createAuthRoutes(options.authController));
+  }
+
+  if (options.matchController) {
+    if (!options.jwtSecret) {
+      throw new Error("jwtSecret is required when matchController is provided");
+    }
+    app.use("/api/matches", createMatchRoutes(options.matchController, options.jwtSecret));
   }
 
   const clientIndexPath = resolve(clientDistPath, "index.html");
