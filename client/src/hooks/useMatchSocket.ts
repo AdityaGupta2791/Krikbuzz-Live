@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ballMessageSchema, getBallsSince, getMatchDetail } from "../api/match.js";
-import type { BallMessage, MatchDetail } from "../api/match.js";
+import { ballMessageSchema, commentaryMessageSchema, getBallsSince, getMatchDetail } from "../api/match.js";
+import type { BallMessage, CommentaryMessage, MatchDetail } from "../api/match.js";
 import { chatEventSchema } from "../api/chat.js";
 import type { ChatMessage } from "../api/chat.js";
 import { leaderboardMessageSchema } from "../api/predictions.js";
@@ -93,6 +93,7 @@ export function useMatchSocket(matchId: string): MatchSocketState {
     let recovery: Promise<void> | null = null;
     let loaded = false;
     const pending = new Map<number, BallMessage>();
+    const commentaryBySeq = new Map<number, CommentaryMessage>();
     const controller = new AbortController();
 
     setLoading(true);
@@ -102,6 +103,11 @@ export function useMatchSocket(matchId: string): MatchSocketState {
     function applyBall(ball: BallMessage): void {
       if (ball.seq !== sequence + 1) {
         return;
+      }
+      const lateCommentary = commentaryBySeq.get(ball.seq);
+      if (lateCommentary) {
+        ball = { ...ball, commentary: lateCommentary.text, commentarySource: lateCommentary.source };
+        commentaryBySeq.delete(ball.seq);
       }
       sequence = ball.seq;
       const cycleChanged = ball.cycle !== cycle;
@@ -132,6 +138,31 @@ export function useMatchSocket(matchId: string): MatchSocketState {
       if (cycleChanged || inningsChanged) {
         void refreshScorecard();
       }
+    }
+
+    function applyCommentary(commentary: CommentaryMessage): void {
+      if (commentary.ballSeq > sequence) {
+        commentaryBySeq.set(commentary.ballSeq, commentary);
+      }
+      let updated = false;
+      feed = feed.map((ball) => {
+        if (ball.seq !== commentary.ballSeq) {
+          return ball;
+        }
+        updated = true;
+        return { ...ball, commentary: commentary.text, commentarySource: commentary.source };
+      });
+      if (updated) {
+        setBalls(feed);
+      }
+      setDetail((current) => current
+        ? {
+            ...current,
+            recentBalls: current.recentBalls.map((ball) => ball.seq === commentary.ballSeq
+              ? { ...ball, commentary: commentary.text, commentarySource: commentary.source }
+              : ball),
+          }
+        : current);
     }
 
     function closeForReplay(): void {
@@ -251,6 +282,11 @@ export function useMatchSocket(matchId: string): MatchSocketState {
             ...current.filter((message) => message.id !== chatParsed.data.message.id),
             chatParsed.data.message,
           ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)).slice(-50));
+          return;
+        }
+        const commentaryParsed = commentaryMessageSchema.safeParse(raw);
+        if (commentaryParsed.success && commentaryParsed.data.matchId === matchId) {
+          applyCommentary(commentaryParsed.data);
           return;
         }
         const leaderboardParsed = leaderboardMessageSchema.safeParse(raw);

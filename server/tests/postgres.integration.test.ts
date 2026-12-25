@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import type { AuthResponse } from "../src/auth/types.js";
 import type { ChatModerator } from "../src/ai/chatModeration.js";
+import { commentaryCacheKey, commentaryFactsFromBall } from "../src/ai/commentary.js";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
 import { AuthController } from "../src/controllers/authController.js";
@@ -16,13 +17,14 @@ import {
   bucketForRuns,
   scorePrediction,
 } from "../src/cricket/predictions.js";
-import { summarizeBalls } from "../src/cricket/rules.js";
+import { createInitialMatchState, summarizeBalls } from "../src/cricket/rules.js";
 import type { BallMessage } from "../src/cricket/types.js";
 import { runMigrations } from "../src/db/migrations.js";
 import { createPool } from "../src/db/pool.js";
 import { AppError } from "../src/errors/appError.js";
 import { InMemoryEventBus } from "../src/realtime/eventBus.js";
 import { PostgresChatRepository } from "../src/repositories/chatRepository.js";
+import { PostgresCommentaryRepository } from "../src/repositories/commentaryRepository.js";
 import { PostgresMatchRepository } from "../src/repositories/matchRepository.js";
 import { PostgresPredictionRepository } from "../src/repositories/predictionRepository.js";
 import { PostgresUserRepository } from "../src/repositories/userRepository.js";
@@ -112,7 +114,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
 
     // Reset only application tables so fresh migrations and RLS are verified cleanly.
     await pool.query(
-      "DROP TABLE IF EXISTS chat_messages, predictions, balls, matches, users, schema_migrations CASCADE",
+      "DROP TABLE IF EXISTS commentary_cache, chat_messages, predictions, balls, matches, users, schema_migrations CASCADE",
     );
 
     userRepository = new PostgresUserRepository(pool);
@@ -125,6 +127,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     if (pool) {
       await pool.query("DELETE FROM predictions").catch(() => undefined);
       await pool.query("DELETE FROM chat_messages").catch(() => undefined);
+      await pool.query("DELETE FROM commentary_cache").catch(() => undefined);
       await pool.query("DELETE FROM balls").catch(() => undefined);
       await pool.query("DELETE FROM matches").catch(() => undefined);
       await pool.query("DELETE FROM users").catch(() => undefined);
@@ -136,7 +139,15 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     await runMigrations(pool, migrationsDirectory);
     await runMigrations(pool, migrationsDirectory);
 
-    const expectedTables = ["schema_migrations", "users", "matches", "balls", "predictions", "chat_messages"];
+    const expectedTables = [
+      "schema_migrations",
+      "users",
+      "matches",
+      "balls",
+      "predictions",
+      "chat_messages",
+      "commentary_cache",
+    ];
     const rlsResult = await pool.query<{ relname: string; relrowsecurity: boolean }>(
       `SELECT c.relname, c.relrowsecurity
        FROM pg_class c
@@ -166,8 +177,39 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
       "002_matches_and_balls.sql",
       "003_predictions.sql",
       "004_chat_messages.sql",
+      "005_commentary_cache.sql",
     ]);
   }, 60_000);
+
+  it("persists commentary cache entries and updates stored ball payloads", async () => {
+    const matchId = "z-commentary-integration";
+    await matchRepository.ensureMatch({
+      id: matchId,
+      title: "Commentary integration match",
+      teams: script.teams,
+      state: createInitialMatchState(script.teams),
+    });
+    const isolatedBallService = new BallService(matchRepository, new InMemoryEventBus(), script);
+    const ball = await isolatedBallService.recordNext(matchId);
+    const key = commentaryCacheKey(commentaryFactsFromBall(ball));
+    const commentaryRepository = new PostgresCommentaryRepository(pool);
+
+    await commentaryRepository.save({ key, body: "A crisp stroke beats the ring of fielders.", model: "test-model" });
+    const updated = await commentaryRepository.updateExistingBalls(key, "A crisp stroke beats the ring of fielders.");
+    const savedBall = (await matchRepository.getBallsSince(matchId, ball.seq - 1))[0];
+
+    expect(updated).toEqual([{ matchId, seq: ball.seq }]);
+    expect(savedBall).toMatchObject({
+      seq: ball.seq,
+      commentary: "A crisp stroke beats the ring of fielders.",
+      commentarySource: "ai",
+    });
+    expect((await commentaryRepository.getAll()).find((entry) => entry.key === key)).toMatchObject({
+      key,
+      body: "A crisp stroke beats the ring of fielders.",
+      model: "test-model",
+    });
+  }, 30_000);
 
   it("exercises PostgresUserRepository CRUD, duplicate 409, and admin upsert", async () => {
     const fan = await userRepository.createFan({

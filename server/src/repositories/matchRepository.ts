@@ -56,6 +56,7 @@ export interface NextBallUpdate {
   scriptPos: number;
   state: MatchState;
   ball: BallMessage;
+  commentaryKey?: string;
   scoreOver?: boolean;
 }
 
@@ -247,9 +248,9 @@ export class PostgresMatchRepository implements MatchRepository {
 
       await client.query(
         `INSERT INTO balls (
-           match_id, seq, cycle, innings, over_no, payload, commentary, commentary_source
+           match_id, seq, cycle, innings, over_no, payload, commentary, commentary_source, commentary_key
          )
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
         [
           matchId,
           update.ball.seq,
@@ -259,6 +260,7 @@ export class PostgresMatchRepository implements MatchRepository {
           JSON.stringify(update.ball),
           update.ball.commentary,
           update.ball.commentarySource,
+          update.commentaryKey ?? null,
         ],
       );
 

@@ -51,6 +51,14 @@ export const ballMessageSchema = z.object({
   ts: z.string().datetime(),
 });
 
+export const commentaryMessageSchema = z.object({
+  type: z.literal("commentary"),
+  matchId: z.string().min(1),
+  ballSeq: z.number().int().positive(),
+  text: z.string().min(1),
+  source: z.literal("ai"),
+});
+
 const batterStatsSchema = z.object({
   playerId: z.string().min(1),
   name: z.string().min(1),
@@ -131,6 +139,7 @@ export const ballsResponseSchema = z.object({
 });
 
 export type BallMessage = z.infer<typeof ballMessageSchema>;
+export type CommentaryMessage = z.infer<typeof commentaryMessageSchema>;
 export type MatchDetail = z.infer<typeof matchDetailSchema>;
 export type ScorecardInnings = z.infer<typeof scorecardInningsSchema>;
 

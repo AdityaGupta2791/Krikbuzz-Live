@@ -179,7 +179,7 @@ function LivePanel({ balls }: { balls: BallMessage[] }) {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm leading-5 text-white/85">{ball.commentary}</p>
                     <p className="mt-1 text-[0.68rem] text-white/40">
-                      Over {formatDeliveryOver(ball)} · {ball.batter.name} · {ball.bowler.name}
+                      {ball.commentarySource === "ai" ? "AI commentary" : "Match update"} · Over {formatDeliveryOver(ball)} · {ball.batter.name} · {ball.bowler.name}
                     </p>
                   </div>
                   {ball.wicket && <span className="text-[0.65rem] font-bold uppercase tracking-wide text-rose-200">Wicket</span>}

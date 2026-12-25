@@ -1,4 +1,6 @@
 import { generateTemplateCommentary } from "../cricket/commentary.js";
+import { commentaryCacheKey, commentaryFactsFromOutcome } from "../ai/commentary.js";
+import { CommentaryCache } from "../ai/commentaryCache.js";
 import {
   applyDelivery,
   buildScorecard,
@@ -36,6 +38,7 @@ export class BallService {
     private readonly repository: MatchRepository,
     private readonly eventBus: EventBus,
     private readonly script: GeneratedScript,
+    private readonly commentaryCache = new CommentaryCache(),
   ) {}
 
   async ensureDemoMatch(): Promise<void> {
@@ -97,7 +100,10 @@ export class BallService {
 
         const { nextState, outcome } = applyDelivery(currentState, row.teams, delivery);
         const seq = row.lastSeq + 1;
-        const commentary = generateTemplateCommentary(outcome);
+        const commentaryFacts = commentaryFactsFromOutcome(outcome);
+        const commentaryKey = commentaryCacheKey(commentaryFacts);
+        const cachedCommentary = this.commentaryCache.get(commentaryKey);
+        const commentary = cachedCommentary?.body ?? generateTemplateCommentary(outcome);
 
         const message: BallMessage = {
           type: "ball",
@@ -119,7 +125,7 @@ export class BallService {
           wicket: outcome.wicket,
           score: outcome.score,
           commentary,
-          commentarySource: "template",
+          commentarySource: cachedCommentary ? "ai" : "template",
           ts: new Date().toISOString(),
         };
 
@@ -128,6 +134,7 @@ export class BallService {
           scriptPos: scriptPos + 1,
           state: nextState,
           ball: message,
+          commentaryKey,
           scoreOver: outcome.overEnded || outcome.inningsEnded,
         };
       });

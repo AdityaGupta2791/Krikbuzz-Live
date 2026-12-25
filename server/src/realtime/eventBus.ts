@@ -14,7 +14,15 @@ export interface ChatMessageEvent {
   message: ChatMessage;
 }
 
-export type MatchEvent = BallMessage | LeaderboardMessage | ChatMessageEvent;
+export interface CommentaryMessageEvent {
+  type: "commentary";
+  matchId: string;
+  ballSeq: number;
+  text: string;
+  source: "ai";
+}
+
+export type MatchEvent = BallMessage | LeaderboardMessage | ChatMessageEvent | CommentaryMessageEvent;
 
 export type MatchEventHandler = (event: MatchEvent) => void;
 

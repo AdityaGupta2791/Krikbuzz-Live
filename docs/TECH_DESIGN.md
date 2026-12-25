@@ -230,7 +230,7 @@ Error shape everywhere: `{ "error": { "code": "...", "message": "..." } }`. Unkn
 
 `ball` is the legal ball number (1–6) the delivery belongs to. `score` is the state after this ball, so the client never recalculates it. REST `balls` returns the same objects.
 
-Other types: `commentary` `{ballSeq, text, source}`, `chat` `{message}`, `leaderboard` `{leaderboard}`, `innings_summary` `{...}`. Non-ball messages must not have a top-level `seq`.
+Other types: `commentary` `{matchId, ballSeq, text, source}`, `chat` `{matchId, message}`, `leaderboard` `{matchId, leaderboard}`, `innings_summary` `{...}`. Non-ball messages must not have a top-level `seq`.
 
 ### 7.3 Replay with no gaps (critical)
 
@@ -283,7 +283,7 @@ Order: auth, validate (trim, 1–300 chars), rate limit, moderation, insert, pub
 
 ### 10.2 Commentary
 - Cache key: hash of the ball's facts plus a prompt version.
-- At boot, a background worker generates lines for all uncached script balls, 20 per request, at least 6 seconds apart. About 13 requests, once; later loops reuse the cache.
+- At boot, a background worker generates lines for all uncached script facts, up to 20 per request, at least 6 seconds apart. Repeated facts share cached lines. The current 252-delivery script has 194 unique fact sets, so an empty cache needs 10 requests; later loops reuse the cache.
 - At publish time: use the cached line, else a template line (`commentarySource: "template"`). Never wait.
 - When an AI line arrives for an already published ball, update the row and send a `commentary` message.
 - The prompt receives only that ball: batter, bowler, runs, extra, wicket. No totals.

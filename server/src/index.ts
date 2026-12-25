@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { ChatModerationService } from "./ai/chatModeration.js";
+import { CommentaryCache } from "./ai/commentaryCache.js";
+import { CommentaryWorker } from "./ai/commentaryWorker.js";
 import { createGeminiClient } from "./ai/geminiClient.js";
 import { SlidingWindowRateLimiter } from "./ai/rateLimiter.js";
 import { loadConfig } from "./config/env.js";
@@ -13,6 +15,7 @@ import { runMigrations } from "./db/migrations.js";
 import { InMemoryEventBus } from "./realtime/eventBus.js";
 import { createWsServer } from "./realtime/wsServer.js";
 import { PostgresMatchRepository } from "./repositories/matchRepository.js";
+import { PostgresCommentaryRepository } from "./repositories/commentaryRepository.js";
 import { PostgresChatRepository } from "./repositories/chatRepository.js";
 import { PostgresPredictionRepository } from "./repositories/predictionRepository.js";
 import { PostgresUserRepository } from "./repositories/userRepository.js";
@@ -30,7 +33,9 @@ async function startServer(): Promise<void> {
   const authService = new AuthService(new PostgresUserRepository(pool), config.JWT_SECRET);
   const eventBus = new InMemoryEventBus();
   const script = generateDemoScript();
-  const ballService = new BallService(new PostgresMatchRepository(pool), eventBus, script);
+  const commentaryCache = new CommentaryCache();
+  const commentaryRepository = new PostgresCommentaryRepository(pool);
+  const ballService = new BallService(new PostgresMatchRepository(pool), eventBus, script, commentaryCache);
   const predictionService = new PredictionService(
     new PostgresPredictionRepository(pool),
     script.finalOver,
@@ -40,6 +45,14 @@ async function startServer(): Promise<void> {
     primaryModel: config.GEMINI_MODEL_PRIMARY,
     fallbackModel: config.GEMINI_MODEL_FALLBACK,
   });
+  const commentaryWorker = new CommentaryWorker(
+    geminiClient,
+    commentaryRepository,
+    commentaryCache,
+    eventBus,
+    script,
+    { enabled: config.GEMINI_API_KEY.length > 0, model: config.GEMINI_MODEL_PRIMARY },
+  );
   const chatService = new ChatService(
     new PostgresChatRepository(pool),
     eventBus,
@@ -51,6 +64,7 @@ async function startServer(): Promise<void> {
     await runMigrations(pool);
     await authService.seedAdmin(config.ADMIN_EMAIL, config.ADMIN_PASSWORD);
     await ballService.ensureDemoMatch();
+    await commentaryWorker.loadCache();
   } catch (error: unknown) {
     await pool.end();
     throw error;
@@ -70,6 +84,7 @@ async function startServer(): Promise<void> {
 
   server.listen(config.PORT, "0.0.0.0", () => {
     console.info(`Krikbuzz Live server listening on port ${config.PORT}`);
+    commentaryWorker.start();
     if (config.SIMULATOR_ENABLED) {
       ticker.start();
     }
@@ -82,6 +97,7 @@ async function startServer(): Promise<void> {
       return;
     }
     shuttingDown = true;
+    commentaryWorker.stop();
     retentionJob.stop();
     void Promise.all([ticker.stop(), wsServer.close(1012, "Server restarting")]).finally(() => {
       server.close(() => {
