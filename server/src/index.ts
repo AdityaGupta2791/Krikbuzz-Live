@@ -6,6 +6,7 @@ import { MatchController } from "./controllers/matchController.js";
 import { createPool } from "./db/pool.js";
 import { runMigrations } from "./db/migrations.js";
 import { InMemoryEventBus } from "./realtime/eventBus.js";
+import { createWsServer } from "./realtime/wsServer.js";
 import { PostgresMatchRepository } from "./repositories/matchRepository.js";
 import { PostgresUserRepository } from "./repositories/userRepository.js";
 import { AuthService } from "./services/authService.js";
@@ -37,6 +38,7 @@ async function startServer(): Promise<void> {
     jwtSecret: config.JWT_SECRET,
   });
   const server = createServer(app);
+  const wsServer = createWsServer({ server, eventBus, ballService });
   const ticker = new SimulatorTicker(ballService, DEMO_MATCH_ID, config.BALL_INTERVAL_MS);
   const retentionJob = new RetentionJob(ballService, config.BALL_RETENTION_HOURS);
 
@@ -55,7 +57,7 @@ async function startServer(): Promise<void> {
     }
     shuttingDown = true;
     retentionJob.stop();
-    void ticker.stop().finally(() => {
+    void Promise.all([ticker.stop(), wsServer.close(1012, "Server restarting")]).finally(() => {
       server.close(() => {
         void pool.end();
       });

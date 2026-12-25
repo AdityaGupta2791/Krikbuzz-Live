@@ -51,6 +51,11 @@ export class BallService {
     return this.repository.listMatches();
   }
 
+  async hasMatch(matchId: string): Promise<boolean> {
+    const row = await this.repository.findById(matchId);
+    return row !== null;
+  }
+
   async getMatchDetail(matchId: string): Promise<MatchDetail> {
     const row = await this.repository.findById(matchId);
     if (!row) {

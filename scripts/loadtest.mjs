@@ -1,22 +1,261 @@
+import WebSocket from "ws";
+
 const baseUrl = process.argv[2];
+const clientCount = parsePositiveInt(process.env.LOADTEST_CLIENTS, 50);
+const durationMs = parsePositiveInt(process.env.LOADTEST_DURATION_MS, 60_000);
+const matchId = process.env.LOADTEST_MATCH_ID ?? "demo";
+const maxAllowedSpreadMs = 1000;
 
-if (!baseUrl) {
-  console.error("Usage: npm run loadtest -- <base-url>");
-  process.exitCode = 1;
-} else {
-  try {
-    const healthUrl = new URL("/api/health", baseUrl);
-    const response = await fetch(healthUrl, { signal: AbortSignal.timeout(10_000) });
-    const body = await response.json();
+function parsePositiveInt(raw, fallback) {
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
 
-    if (!response.ok || body.status !== "ok") {
-      throw new Error(`Health check returned HTTP ${response.status}`);
-    }
+function percentile(values, p) {
+  if (values.length === 0) {
+    return 0;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);
+  return sorted[index];
+}
 
-    console.info(`Service smoke check passed: ${healthUrl.href}`);
-    console.info("The 50-client WebSocket load test is added with Module 3.");
-  } catch (error) {
-    console.error("Service smoke check failed", error);
+function average(values) {
+  if (values.length === 0) {
+    return 0;
+  }
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function toWebSocketUrl(rawBaseUrl, targetMatchId, sinceSeq) {
+  const url = new URL(rawBaseUrl);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = "/ws";
+  url.search = "";
+  url.searchParams.set("matchId", targetMatchId);
+  url.searchParams.set("since", String(sinceSeq));
+  return url.toString();
+}
+
+function connectClient(wsUrl, index, arrivalsBySeq) {
+  const state = {
+    index,
+    connected: false,
+    closedUnexpectedly: false,
+    error: null,
+    lastSeq: null,
+    seqs: [],
+    gaps: 0,
+    duplicates: 0,
+    tsDelays: [],
+  };
+
+  return new Promise((resolve) => {
+    const ws = new WebSocket(wsUrl);
+    let settled = false;
+
+    const finishOpen = () => {
+      if (!settled) {
+        settled = true;
+        resolve({ ws, state });
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (!state.connected) {
+        state.error = new Error("Connection timeout");
+        ws.terminate();
+        finishOpen();
+      }
+    }, 15_000);
+
+    ws.on("open", () => {
+      clearTimeout(timer);
+      state.connected = true;
+      finishOpen();
+    });
+
+    ws.on("message", (data) => {
+      const receivedAt = Date.now();
+      let message;
+      try {
+        message = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+
+      if (message?.type !== "ball" || typeof message.seq !== "number") {
+        return;
+      }
+
+      const seq = message.seq;
+      if (state.lastSeq !== null) {
+        if (seq <= state.lastSeq) {
+          state.duplicates += 1;
+          return;
+        }
+        if (seq > state.lastSeq + 1) {
+          state.gaps += seq - state.lastSeq - 1;
+        }
+      }
+
+      state.lastSeq = seq;
+      state.seqs.push(seq);
+
+      const parsedTs = Date.parse(message.ts);
+      if (Number.isFinite(parsedTs)) {
+        state.tsDelays.push(receivedAt - parsedTs);
+      }
+
+      let arrivals = arrivalsBySeq.get(seq);
+      if (!arrivals) {
+        arrivals = [];
+        arrivalsBySeq.set(seq, arrivals);
+      }
+      arrivals.push(receivedAt);
+    });
+
+    ws.on("error", (error) => {
+      state.error = error;
+    });
+
+    ws.on("close", () => {
+      clearTimeout(timer);
+      if (!state.connected) {
+        finishOpen();
+      }
+    });
+  });
+}
+
+async function main() {
+  if (!baseUrl) {
+    console.error("Usage: npm run loadtest -- <base-url>");
     process.exitCode = 1;
+    return;
+  }
+
+  const healthUrl = new URL("/api/health", baseUrl);
+  const healthResponse = await fetch(healthUrl, { signal: AbortSignal.timeout(10_000) });
+  const healthBody = await healthResponse.json();
+  if (!healthResponse.ok || healthBody.status !== "ok") {
+    throw new Error(`Health check failed with HTTP ${healthResponse.status}`);
+  }
+
+  const matchUrl = new URL(`/api/matches/${encodeURIComponent(matchId)}`, baseUrl);
+  const matchResponse = await fetch(matchUrl, { signal: AbortSignal.timeout(10_000) });
+  if (!matchResponse.ok) {
+    throw new Error(`Match lookup failed with HTTP ${matchResponse.status}`);
+  }
+  const matchDetail = await matchResponse.json();
+  const startSeq = typeof matchDetail.lastSeq === "number" ? matchDetail.lastSeq : 0;
+
+  const wsUrl = toWebSocketUrl(baseUrl, matchId, startSeq);
+  console.info(
+    `Opening ${clientCount} WebSocket client(s) to ${wsUrl} for ${durationMs / 1000}s...`,
+  );
+
+  const arrivalsBySeq = new Map();
+  const connections = await Promise.all(
+    Array.from({ length: clientCount }, (_, index) =>
+      connectClient(wsUrl, index, arrivalsBySeq),
+    ),
+  );
+
+  const connectedClients = connections.filter((entry) => entry.state.connected);
+  if (connectedClients.length !== clientCount) {
+    for (const entry of connections) {
+      entry.ws.close(1000, "Aborting loadtest");
+    }
+    throw new Error(
+      `Only ${connectedClients.length}/${clientCount} WebSocket clients connected`,
+    );
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, durationMs));
+
+  const closedPromises = connections.map(
+    ({ ws }) =>
+      new Promise((resolve) => {
+        if (ws.readyState === WebSocket.CLOSED) {
+          resolve();
+          return;
+        }
+        const closeTimer = setTimeout(() => {
+          ws.terminate();
+          resolve();
+        }, 3_000);
+        ws.once("close", () => {
+          clearTimeout(closeTimer);
+          resolve();
+        });
+        ws.close(1000, "Loadtest complete");
+      }),
+  );
+  await Promise.all(closedPromises);
+
+  const states = connections.map((entry) => entry.state);
+  const counts = states.map((state) => state.seqs.length);
+  const minBalls = Math.min(...counts);
+  const maxBalls = Math.max(...counts);
+  const totalGaps = states.reduce((sum, state) => sum + state.gaps, 0);
+  const totalDuplicates = states.reduce((sum, state) => sum + state.duplicates, 0);
+
+  // Check cross-client alignment for balls seen by all clients.
+  const spreads = [];
+  const allTsDelays = states.flatMap((state) => state.tsDelays);
+  let missedBalls = 0;
+
+  for (const [, arrivals] of arrivalsBySeq) {
+    if (arrivals.length < clientCount) {
+      missedBalls += clientCount - arrivals.length;
+    }
+    if (arrivals.length >= 2) {
+      const first = Math.min(...arrivals);
+      const last = Math.max(...arrivals);
+      spreads.push(last - first);
+    }
+  }
+
+  const spreadAvg = average(spreads).toFixed(1);
+  const spreadP95 = percentile(spreads, 95).toFixed(1);
+  const spreadMax = (spreads.length > 0 ? Math.max(...spreads) : 0).toFixed(1);
+  const tsAvg = average(allTsDelays).toFixed(1);
+  const tsP95 = percentile(allTsDelays, 95).toFixed(1);
+  const tsMax = (allTsDelays.length > 0 ? Math.max(...allTsDelays) : 0).toFixed(1);
+
+  console.info("\n=== Krikbuzz Live WebSocket Load Test Report ===");
+  console.info(`Target:            ${baseUrl}`);
+  console.info(`Clients connected: ${connectedClients.length}/${clientCount}`);
+  console.info(`Unique balls seen: ${arrivalsBySeq.size}`);
+  console.info(`Balls per client:  min=${minBalls}, max=${maxBalls}`);
+  console.info(`Gaps:              ${totalGaps}`);
+  console.info(`Duplicates:        ${totalDuplicates}`);
+  console.info(`Missed deliveries: ${missedBalls}`);
+  console.info(`Fan-out spread:    avg=${spreadAvg}ms, p95=${spreadP95}ms, max=${spreadMax}ms`);
+  console.info(`Delay vs ball.ts:  avg=${tsAvg}ms, p95=${tsP95}ms, max=${tsMax}ms`);
+  console.info("(Note: delay vs ball.ts against a remote host includes client-server clock skew.)");
+
+  const maxSpread = spreads.length > 0 ? Math.max(...spreads) : 0;
+  if (arrivalsBySeq.size === 0) {
+    throw new Error("Load test received 0 balls during the measurement window");
+  }
+  if (totalGaps > 0 || totalDuplicates > 0 || missedBalls > 0) {
+    throw new Error(
+      `Load test detected delivery issues: gaps=${totalGaps}, duplicates=${totalDuplicates}, missed=${missedBalls}`,
+    );
+  }
+  if (maxSpread > maxAllowedSpreadMs) {
+    throw new Error(
+      `Max fan-out spread ${maxSpread.toFixed(1)}ms exceeded ${maxAllowedSpreadMs}ms`,
+    );
   }
 }
+
+main().catch((error) => {
+  console.error("\nLoad test failed:", error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});
