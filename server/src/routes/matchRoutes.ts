@@ -1,4 +1,5 @@
 import { Router } from "express";
+import type { AskController } from "../controllers/askController.js";
 import type { ChatController } from "../controllers/chatController.js";
 import type { MatchController } from "../controllers/matchController.js";
 import type { PredictionController } from "../controllers/predictionController.js";
@@ -9,6 +10,7 @@ export function createMatchRoutes(
   jwtSecret: string,
   predictionController?: PredictionController,
   chatController?: ChatController,
+  askController?: AskController,
 ): Router {
   const router = Router();
   router.get("/", controller.listMatches);
@@ -28,6 +30,9 @@ export function createMatchRoutes(
   if (chatController) {
     router.get("/:id/chat", chatController.getRecent);
     router.post("/:id/chat", requireAuth(jwtSecret), chatController.post);
+  }
+  if (askController) {
+    router.post("/:id/ask", requireAuth(jwtSecret), askController.ask);
   }
   return router;
 }

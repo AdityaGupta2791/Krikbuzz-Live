@@ -61,6 +61,10 @@ class MemoryMatchRepository implements MatchRepository {
     return (this.balls.get(matchId) ?? []).filter((ball) => ball.seq > sinceSeq);
   }
 
+  async getBallsForCycle(matchId: string, cycle: number): Promise<BallMessage[]> {
+    return (this.balls.get(matchId) ?? []).filter((ball) => ball.cycle === cycle);
+  }
+
   async getRecentBalls(matchId: string, limit: number): Promise<BallMessage[]> {
     return (this.balls.get(matchId) ?? []).slice(-limit);
   }

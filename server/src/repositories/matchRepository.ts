@@ -70,6 +70,7 @@ export interface MatchRepository {
   listMatches(): Promise<MatchSummary[]>;
   findById(matchId: string): Promise<MatchRow | null>;
   getBallsSince(matchId: string, sinceSeq: number): Promise<BallMessage[]>;
+  getBallsForCycle(matchId: string, cycle: number): Promise<BallMessage[]>;
   getRecentBalls(matchId: string, limit: number): Promise<BallMessage[]>;
   recordNextBall(
     matchId: string,
@@ -202,6 +203,17 @@ export class PostgresMatchRepository implements MatchRepository {
        WHERE match_id = $1 AND seq > $2
        ORDER BY seq ASC`,
       [matchId, sinceSeq],
+    );
+    return result.rows.map((row) => row.payload);
+  }
+
+  async getBallsForCycle(matchId: string, cycle: number): Promise<BallMessage[]> {
+    const result = await this.pool.query<RawBallPayloadRow>(
+      `SELECT payload
+       FROM balls
+       WHERE match_id = $1 AND cycle = $2
+       ORDER BY seq ASC`,
+      [matchId, cycle],
     );
     return result.rows.map((row) => row.payload);
   }

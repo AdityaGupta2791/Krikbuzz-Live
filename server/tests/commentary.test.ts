@@ -156,6 +156,7 @@ describe("commentary warm-up worker", () => {
       async listMatches() { return []; },
       async findById() { return row; },
       async getBallsSince() { return []; },
+      async getBallsForCycle() { return []; },
       async getRecentBalls() { return []; },
       async recordNextBall(_matchId, buildNext) {
         const update = buildNext(row);

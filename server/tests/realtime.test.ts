@@ -61,6 +61,12 @@ class DelayedMemoryMatchRepository implements MatchRepository {
     return balls.filter((ball) => ball.seq > sinceSeq).map((ball) => structuredClone(ball));
   }
 
+  async getBallsForCycle(matchId: string, cycle: number): Promise<BallMessage[]> {
+    return (this.ballsByMatch.get(matchId) ?? [])
+      .filter((ball) => ball.cycle === cycle)
+      .map((ball) => structuredClone(ball));
+  }
+
   async getRecentBalls(matchId: string, limit: number): Promise<BallMessage[]> {
     const balls = this.ballsByMatch.get(matchId) ?? [];
     return balls.slice(-limit).map((ball) => structuredClone(ball));

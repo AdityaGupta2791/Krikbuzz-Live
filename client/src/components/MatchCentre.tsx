@@ -4,15 +4,17 @@ import { useMatchSocket } from "../hooks/useMatchSocket.js";
 import type { MatchConnection } from "../hooks/useMatchSocket.js";
 import type { BallMessage, ScorecardInnings } from "../api/match.js";
 import { ChatPanel } from "./ChatPanel.js";
+import { AskPanel } from "./AskPanel.js";
 import { PredictPanel } from "./PredictPanel.js";
 
-type MatchTab = "live" | "scorecard" | "predict" | "chat";
-const MATCH_TABS: readonly MatchTab[] = ["live", "scorecard", "predict", "chat"];
+type MatchTab = "live" | "scorecard" | "predict" | "chat" | "ask";
+const MATCH_TABS: readonly MatchTab[] = ["live", "scorecard", "predict", "chat", "ask"];
 const MATCH_TAB_LABELS: Record<MatchTab, string> = {
   live: "Live",
   scorecard: "Scorecard",
   predict: "Predict",
   chat: "Chat",
+  ask: "Ask",
 };
 
 function formatDeliveryOver(ball: BallMessage): string {
@@ -441,7 +443,7 @@ export function MatchCentre({
         wickets={detail.score.wickets}
       />
       <div className="mt-5 sm:mt-7">
-        <div className="grid grid-cols-4 rounded-xl border border-white/10 bg-white/[0.025] p-1" role="tablist" aria-label="Match centre views">
+        <div className="grid grid-cols-5 rounded-xl border border-white/10 bg-white/[0.025] p-1" role="tablist" aria-label="Match centre views">
           {MATCH_TABS.map((item, index) => (
             <button
               aria-controls={`match-panel-${item}`}
@@ -508,6 +510,14 @@ export function MatchCentre({
             <ChatPanel
               connection={connection}
               liveMessages={chatMessages}
+              matchId={matchId}
+              onNavigate={onNavigate}
+              onUnauthorized={onUnauthorized}
+              session={session}
+            />
+          </div>
+          <div hidden={tab !== "ask"}>
+            <AskPanel
               matchId={matchId}
               onNavigate={onNavigate}
               onUnauthorized={onUnauthorized}

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { ChatModerationService } from "./ai/chatModeration.js";
+import { AskController } from "./controllers/askController.js";
 import { CommentaryCache } from "./ai/commentaryCache.js";
 import { CommentaryWorker } from "./ai/commentaryWorker.js";
 import { createGeminiClient } from "./ai/geminiClient.js";
@@ -21,6 +22,7 @@ import { PostgresPredictionRepository } from "./repositories/predictionRepositor
 import { PostgresUserRepository } from "./repositories/userRepository.js";
 import { AuthService } from "./services/authService.js";
 import { ChatService } from "./services/chatService.js";
+import { AskService } from "./services/askService.js";
 import { BallService } from "./services/ballService.js";
 import { PredictionService } from "./services/predictionService.js";
 import { RetentionJob } from "./simulator/retentionJob.js";
@@ -35,7 +37,8 @@ async function startServer(): Promise<void> {
   const script = generateDemoScript();
   const commentaryCache = new CommentaryCache();
   const commentaryRepository = new PostgresCommentaryRepository(pool);
-  const ballService = new BallService(new PostgresMatchRepository(pool), eventBus, script, commentaryCache);
+  const matchRepository = new PostgresMatchRepository(pool);
+  const ballService = new BallService(matchRepository, eventBus, script, commentaryCache);
   const predictionService = new PredictionService(
     new PostgresPredictionRepository(pool),
     script.finalOver,
@@ -59,6 +62,11 @@ async function startServer(): Promise<void> {
     new ChatModerationService(geminiClient),
     new SlidingWindowRateLimiter({ limit: 5, windowMs: 10_000 }),
   );
+  const askService = new AskService(
+    matchRepository,
+    geminiClient,
+    new SlidingWindowRateLimiter({ limit: 10, windowMs: 60_000 }),
+  );
 
   try {
     await runMigrations(pool);
@@ -72,6 +80,7 @@ async function startServer(): Promise<void> {
 
   const app = createApp({
     authController: new AuthController(authService),
+    askController: new AskController(askService),
     chatController: new ChatController(chatService),
     matchController: new MatchController(ballService),
     predictionController: new PredictionController(predictionService),
