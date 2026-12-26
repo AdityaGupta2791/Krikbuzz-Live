@@ -129,7 +129,31 @@ describe("local and AI chat moderation", () => {
     expect(isLocallyBlocked("What a f.u.c.k.ing shot")).toBe(true);
     expect(isLocallyBlocked("Tu bahut chutiya hai")).toBe(true);
     expect(isLocallyBlocked("madar ch0d")).toBe(true);
-    expect(isLocallyBlocked("What a killer yorker, he got smashed")).toBe(false);
+  });
+
+  it.each([
+    "you are a fucking idiot",
+    "fucked",
+    "shitty",
+    "you bitches",
+    "f.u.c.k.i.n.g idiot",
+    "Bhenchodd, kya bakwas hai",
+    "Bhosadike",
+    "Madarchodi",
+    "Chutiye",
+    "Ganduu",
+  ])("locally blocks abusive English and Hinglish variants: %s", (text) => {
+    expect(isLocallyBlocked(text)).toBe(true);
+  });
+
+  it.each([
+    "What a killer yorker, he got smashed",
+    "Classic cover drive from the opener",
+    "The assistant coach changed the field",
+    "Bhai, kya shot tha! Mast batting",
+    "That was a bloody good over",
+  ])("allows ordinary words and cricket banter: %s", (text) => {
+    expect(isLocallyBlocked(text)).toBe(false);
   });
 
   it("allows normal cricket banter after Gemini classification", async () => {
@@ -145,16 +169,20 @@ describe("local and AI chat moderation", () => {
     });
   });
 
-  it("blocks local abuse and fails open for clean text when a key is invalid", async () => {
+  it("blocks local abuse and allows clean cricket banter when Gemini is unavailable", async () => {
     const generate = vi.fn(async () => {
       throw Object.assign(new Error("invalid key"), { status: 401 });
     });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const moderator = new ChatModerationService({ generate });
 
-    await expect(moderator.isAllowed("you are a chutiya")).resolves.toBe(false);
-    await expect(moderator.isAllowed("Good yorker, well bowled")).resolves.toBe(true);
-    expect(generate).toHaveBeenCalledOnce();
+    for (const text of ["you are a fucking idiot", "fucked", "shitty", "you bitches", "bhenchodd"]) {
+      await expect(moderator.isAllowed(text)).resolves.toBe(false);
+    }
+    for (const text of ["What a killer yorker, he got smashed", "Classic cover drive", "Mast batting, bhai"]) {
+      await expect(moderator.isAllowed(text)).resolves.toBe(true);
+    }
+    expect(generate).toHaveBeenCalledTimes(3);
   });
 
   it("uses a per-key sliding window and counts rejected attempts", () => {
