@@ -290,7 +290,7 @@ Order: auth, validate (trim, 1–300 chars), rate limit, moderation, insert, pub
 - Validator: reject a line that has a digit, "four", "six", "wicket/out" or a roster name not supported by the facts. Rejected lines keep the template.
 
 ### 10.3 Ask the match
-The model chooses the query; it never writes the numbers.
+Question classification chooses only the query; Gemini and the local matcher never write the numbers. Clear common intents are handled locally first so they remain reliable even when Gemini is configured; unmatched phrasing is sent to Gemini.
 
 1. Gemini returns `{intent, player?, innings?, over?}` with `intent` limited to: `score`, `top_scorer`, `top_wicket_taker`, `batter_stats`, `bowler_stats`, `run_rate`, `required_rate`, `over_runs`, `boundaries`, `extras`, `last_wicket`, `unsupported`.
 2. The server validates it. An unknown player or missing data is refused.
@@ -299,7 +299,7 @@ The model chooses the query; it never writes the numbers.
 
 - Future outcomes, opinions, career stats, other matches and attempts to instruct the model are `unsupported`.
 - Refusal: "I can only answer from this match's ball-by-ball data, and that isn't something it covers."
-- If Gemini is unavailable, a keyword matcher handles the common intents and refuses the rest.
+- If Gemini is unavailable or returns an invalid intent, the keyword matcher handles common intents and refuses the rest.
 - Rate limit 10 questions per minute per user.
 
 ### 10.4 Innings summary (G2)

@@ -72,7 +72,7 @@ export function AuthForm({ mode, onAuthenticated, onNavigate }: AuthFormProps) {
                 Name
                 <input
                   autoComplete="name"
-                  className="mt-2 block w-full rounded-xl border border-white/10 bg-[#101719] px-4 py-3 text-white outline-none transition placeholder:text-white/30 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
+                  className="mt-2 block w-full rounded-xl border border-white/10 bg-[#101719] px-4 py-3 text-white outline-none transition placeholder:text-white/60 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
                   maxLength={80}
                   name="name"
                   onChange={(event) => setName(event.target.value)}
@@ -86,7 +86,7 @@ export function AuthForm({ mode, onAuthenticated, onNavigate }: AuthFormProps) {
               Email
               <input
                 autoComplete="email"
-                className="mt-2 block w-full rounded-xl border border-white/10 bg-[#101719] px-4 py-3 text-white outline-none transition placeholder:text-white/30 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
+                className="mt-2 block w-full rounded-xl border border-white/10 bg-[#101719] px-4 py-3 text-white outline-none transition placeholder:text-white/60 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
                 maxLength={254}
                 name="email"
                 onChange={(event) => setEmail(event.target.value)}
@@ -100,7 +100,7 @@ export function AuthForm({ mode, onAuthenticated, onNavigate }: AuthFormProps) {
               Password
               <input
                 autoComplete={isSignup ? "new-password" : "current-password"}
-                className="mt-2 block w-full rounded-xl border border-white/10 bg-[#101719] px-4 py-3 text-white outline-none transition placeholder:text-white/30 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
+                className="mt-2 block w-full rounded-xl border border-white/10 bg-[#101719] px-4 py-3 text-white outline-none transition placeholder:text-white/60 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
                 minLength={6}
                 name="password"
                 onChange={(event) => setPassword(event.target.value)}
@@ -128,7 +128,7 @@ export function AuthForm({ mode, onAuthenticated, onNavigate }: AuthFormProps) {
           <p className="mt-6 text-center text-sm text-white/55">
             {isSignup ? "Already have an account?" : "New to Krikbuzz Live?"}{" "}
             <button
-              className="font-semibold text-[#c9f26b] underline decoration-[#c9f26b]/30 underline-offset-4 hover:decoration-[#c9f26b]"
+              className="rounded-sm font-semibold text-[#c9f26b] underline decoration-[#c9f26b]/30 underline-offset-4 hover:decoration-[#c9f26b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b]"
               onClick={() => onNavigate(isSignup ? "/login" : "/signup")}
               type="button"
             >

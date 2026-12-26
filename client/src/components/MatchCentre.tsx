@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AuthSession } from "../api/auth.js";
 import { useMatchSocket } from "../hooks/useMatchSocket.js";
 import type { MatchConnection } from "../hooks/useMatchSocket.js";
 import type { BallMessage, ScorecardInnings } from "../api/match.js";
+import { scoreAnnouncementsForBalls } from "../lib/scoreAnnouncements.js";
 import { ChatPanel } from "./ChatPanel.js";
 import { AskPanel } from "./AskPanel.js";
 import { PredictPanel } from "./PredictPanel.js";
@@ -60,8 +61,8 @@ function ConnectionBadge({ status }: { status: MatchConnection }) {
   const dotClass = status === "live"
     ? "bg-[#c9f26b]"
     : status === "catching-up"
-      ? "animate-pulse bg-amber-300"
-      : "animate-pulse bg-white/50";
+      ? "animate-pulse motion-reduce:animate-none bg-amber-300"
+      : "animate-pulse motion-reduce:animate-none bg-white/50";
 
   return (
     <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-black/15 px-2.5 py-1.5 text-[0.68rem] font-semibold text-white/75" aria-live="polite">
@@ -101,7 +102,7 @@ function Scoreboard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="truncate text-xs font-semibold uppercase tracking-[0.12em] text-white/55">{title}</h1>
-          <p className="mt-1 text-[0.68rem] text-white/40">
+          <p className="mt-1 text-[0.68rem] text-white/60">
             Innings {inningsNumber} · {battingTeam.name} batting
           </p>
         </div>
@@ -110,7 +111,7 @@ function Scoreboard({
       <div className="mt-4 flex items-end justify-between gap-3 sm:mt-5">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-white/85">{battingTeam.shortName}</p>
-          <p className="mt-1 text-[0.65rem] text-white/40">Batting</p>
+          <p className="mt-1 text-[0.65rem] text-white/60">Batting</p>
         </div>
         <div className="shrink-0 text-center">
           <p className="text-3xl font-semibold leading-none tracking-tight tabular-nums sm:text-4xl">{runs}/{wickets}</p>
@@ -118,7 +119,7 @@ function Scoreboard({
         </div>
         <div className="min-w-0 flex-1 text-right">
           <p className="truncate text-sm font-semibold text-white/85">{bowlingTeam.shortName}</p>
-          <p className="mt-1 text-[0.65rem] text-white/40">Bowling</p>
+          <p className="mt-1 text-[0.65rem] text-white/60">Bowling</p>
         </div>
       </div>
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-white/[0.07] pt-3 text-[0.7rem] text-white/55">
@@ -139,7 +140,7 @@ function LivePanel({ balls }: { balls: BallMessage[] }) {
       <section aria-labelledby="recent-heading">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-white/90" id="recent-heading">Last 6 balls</h2>
-          <span className="text-xs text-white/40">Newest on the right</span>
+          <span className="text-xs text-white/60">Newest on the right</span>
         </div>
         {recent.length === 0 ? (
           <p className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-5 text-sm text-white/55">
@@ -164,7 +165,7 @@ function LivePanel({ balls }: { balls: BallMessage[] }) {
       <section aria-labelledby="feed-heading">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-white/90" id="feed-heading">Ball-by-ball</h2>
-          {balls.length > 0 && <span className="text-xs text-white/40">Showing latest {feed.length}</span>}
+          {balls.length > 0 && <span className="text-xs text-white/60">Showing latest {feed.length}</span>}
         </div>
         {feed.length === 0 ? (
           <p className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-5 text-sm text-white/55">
@@ -180,7 +181,7 @@ function LivePanel({ balls }: { balls: BallMessage[] }) {
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm leading-5 text-white/85">{ball.commentary}</p>
-                    <p className="mt-1 text-[0.68rem] text-white/40">
+                    <p className="mt-1 text-[0.68rem] text-white/60">
                       {ball.commentarySource === "ai" ? "AI commentary" : "Match update"} · Over {formatDeliveryOver(ball)} · {ball.batter.name} · {ball.bowler.name}
                     </p>
                   </div>
@@ -200,11 +201,11 @@ function BattingTable({ innings }: { innings: ScorecardInnings }) {
     <section aria-labelledby="batting-heading">
       <h3 className="text-sm font-semibold text-white/90" id="batting-heading">Batting · {innings.battingTeam.name}</h3>
       {innings.batting.length === 0 ? (
-        <p className="mt-3 text-sm text-white/50">No batting figures yet.</p>
+        <p className="mt-3 text-sm text-white/60">No batting figures yet.</p>
       ) : (
         <div className="mt-3 overflow-x-auto rounded-xl border border-white/[0.08]">
           <table className="w-full min-w-[390px] border-collapse text-left text-xs">
-            <thead className="bg-white/[0.045] text-[0.65rem] uppercase tracking-wide text-white/45">
+            <thead className="bg-white/[0.045] text-[0.65rem] uppercase tracking-wide text-white/60">
               <tr>
                 <th className="px-3 py-2.5 font-semibold">Batter</th>
                 <th className="px-2 py-2.5 text-right font-semibold">R</th>
@@ -218,7 +219,7 @@ function BattingTable({ innings }: { innings: ScorecardInnings }) {
                 <tr className="border-t border-white/[0.06]" key={batter.playerId}>
                   <th className="max-w-48 px-3 py-3 text-left font-medium text-white/85" scope="row">
                     <span className="block truncate">{batter.name}</span>
-                    <span className="mt-0.5 block truncate text-[0.65rem] font-normal text-white/40">
+                    <span className="mt-0.5 block truncate text-[0.65rem] font-normal text-white/60">
                       {batter.out ? batter.dismissal ?? "Out" : batter.runs > 0 || batter.balls > 0 ? "not out" : "yet to bat"}
                     </span>
                   </th>
@@ -241,11 +242,11 @@ function BowlingTable({ innings }: { innings: ScorecardInnings }) {
     <section aria-labelledby="bowling-heading">
       <h3 className="text-sm font-semibold text-white/90" id="bowling-heading">Bowling · {innings.bowlingTeam.name}</h3>
       {innings.bowling.length === 0 ? (
-        <p className="mt-3 text-sm text-white/50">No bowling figures yet.</p>
+        <p className="mt-3 text-sm text-white/60">No bowling figures yet.</p>
       ) : (
         <div className="mt-3 overflow-x-auto rounded-xl border border-white/[0.08]">
           <table className="w-full min-w-[440px] border-collapse text-left text-xs">
-            <thead className="bg-white/[0.045] text-[0.65rem] uppercase tracking-wide text-white/45">
+            <thead className="bg-white/[0.045] text-[0.65rem] uppercase tracking-wide text-white/60">
               <tr>
                 <th className="px-3 py-2.5 font-semibold">Bowler</th>
                 <th className="px-2 py-2.5 text-right font-semibold">O</th>
@@ -299,7 +300,7 @@ function ScorecardPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-white/90">Scorecard</h2>
-          <p className="mt-1 text-xs text-white/45">Figures supplied by the match service.</p>
+          <p className="mt-1 text-xs text-white/60">Figures supplied by the match service.</p>
         </div>
         <button
           className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/70 transition hover:border-white/25 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b] disabled:opacity-50"
@@ -333,7 +334,7 @@ function ScorecardPanel({
             <>
               <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-3">
                 <p className="text-lg font-semibold tabular-nums text-white">{innings.total.runs}/{innings.total.wickets}</p>
-                <p className="mt-1 text-xs text-white/50">{innings.battingTeam.name} · {innings.total.overs} overs · Extras {innings.extras.total}</p>
+                <p className="mt-1 text-xs text-white/60">{innings.battingTeam.name} · {innings.total.overs} overs · Extras {innings.extras.total}</p>
               </div>
               <BattingTable innings={innings} />
               <BowlingTable innings={innings} />
@@ -369,6 +370,9 @@ export function MatchCentre({
   onNavigate: (route: "/login" | "/signup") => void;
 }) {
   const [tab, setTab] = useState<MatchTab>("live");
+  const [scoreAnnouncement, setScoreAnnouncement] = useState("");
+  const lastAnnouncedSeq = useRef<number | null>(null);
+  const initialFeedChecked = useRef(false);
   const {
     detail,
     balls,
@@ -392,11 +396,39 @@ export function MatchCentre({
     return () => window.clearInterval(interval);
   }, [refreshScorecard, tab]);
 
+  useEffect(() => {
+    if (loading) return;
+
+    const latestBall = balls.at(-1);
+    if (!initialFeedChecked.current) {
+      initialFeedChecked.current = true;
+      lastAnnouncedSeq.current = latestBall?.seq ?? null;
+      return;
+    }
+    if (!latestBall) return;
+
+    const previousSeq = lastAnnouncedSeq.current;
+    if (previousSeq === null) {
+      lastAnnouncedSeq.current = latestBall.seq;
+      if (connection === "live") {
+        setScoreAnnouncement(scoreAnnouncementsForBalls([latestBall]));
+      }
+      return;
+    }
+
+    const newBalls = balls.filter((ball) => ball.seq > previousSeq);
+    lastAnnouncedSeq.current = Math.max(previousSeq, latestBall.seq);
+    if (connection !== "live") return;
+
+    const announcement = scoreAnnouncementsForBalls(newBalls);
+    if (announcement) setScoreAnnouncement(announcement);
+  }, [balls, connection, loading]);
+
   if (loading) {
     return (
       <section className="mx-auto w-full max-w-5xl py-16" aria-live="polite" aria-busy="true">
-        <div className="h-48 animate-pulse rounded-2xl border border-white/[0.08] bg-white/[0.025]" />
-        <p className="mt-4 text-center text-sm text-white/50">Loading match centre…</p>
+        <div className="h-48 animate-pulse motion-reduce:animate-none rounded-2xl border border-white/[0.08] bg-white/[0.025]" />
+        <p className="mt-4 text-center text-sm text-white/60">Loading match centre…</p>
       </section>
     );
   }
@@ -428,7 +460,8 @@ export function MatchCentre({
     : detail.match.teams.home;
 
   return (
-    <section className="mx-auto w-full max-w-5xl pb-12 pt-3 sm:pt-8">
+    <section className="mx-auto w-full max-w-5xl pb-12 pt-3 sm:pt-8" id="match-centre" tabIndex={-1}>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{scoreAnnouncement}</p>
       <Scoreboard
         battingTeam={battingTeam}
         bowlingTeam={bowlingTeam}
@@ -448,7 +481,8 @@ export function MatchCentre({
             <button
               aria-controls={`match-panel-${item}`}
               aria-selected={tab === item}
-              className={`rounded-lg px-2 py-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b] ${tab === item ? "bg-white/[0.09] text-white" : "text-white/50 hover:text-white/80"}`}
+              aria-label={MATCH_TAB_LABELS[item]}
+              className={`rounded-lg px-1 py-2.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b] sm:px-2 sm:text-sm ${tab === item ? "bg-white/[0.09] text-white" : "text-white/60 hover:text-white/80"}`}
               id={`match-tab-${item}`}
               key={item}
               tabIndex={tab === item ? 0 : -1}
@@ -478,7 +512,9 @@ export function MatchCentre({
               role="tab"
               type="button"
             >
-              {MATCH_TAB_LABELS[item]}
+              {item === "scorecard" ? (
+                <><span className="sm:hidden">Score</span><span className="hidden sm:inline">Scorecard</span></>
+              ) : MATCH_TAB_LABELS[item]}
             </button>
           ))}
         </div>

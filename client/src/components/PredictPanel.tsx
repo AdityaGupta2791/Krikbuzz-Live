@@ -31,7 +31,7 @@ function pointsBadgeClass(points: number | null): string {
     return "border-amber-300/30 bg-amber-300/10 text-amber-200";
   }
   if (points === 0) {
-    return "border-white/10 bg-white/[0.04] text-white/45";
+    return "border-white/10 bg-white/[0.04] text-white/60";
   }
   return "border-white/15 bg-white/[0.06] text-white/75";
 }
@@ -199,13 +199,13 @@ export function PredictPanel({
       <section aria-labelledby="predict-picker-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold text-white/90" id="predict-picker-heading">Predict next over</h2>
-          <span className="text-xs text-white/45">Exact: 10 pts · Adjacent: 3 pts</span>
+          <span className="text-xs text-white/60">Exact: 10 pts · Adjacent: 3 pts</span>
         </div>
 
         {!session ? (
           <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] p-4 sm:p-5">
             <p className="text-sm font-medium text-white/85">Sign in to make over-by-over predictions.</p>
-            <p className="mt-1 text-xs leading-5 text-white/50">
+            <p className="mt-1 text-xs leading-5 text-white/60">
               Predict the total runs (including extras) before the over’s first ball is bowled and climb the live leaderboard.
             </p>
             <div className="mt-4 flex flex-wrap gap-3">
@@ -232,7 +232,7 @@ export function PredictPanel({
             </div>
           </div>
         ) : mineLoading && !nextOver ? (
-          <div className="mt-3 h-28 animate-pulse rounded-xl border border-white/[0.08] bg-white/[0.025]" />
+          <div className="mt-3 h-28 animate-pulse motion-reduce:animate-none rounded-xl border border-white/[0.08] bg-white/[0.025]" />
         ) : mineError && !nextOver ? (
           <div className="mt-3 rounded-xl border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-200" role="alert">
             <p>{mineError}</p>
@@ -249,7 +249,7 @@ export function PredictPanel({
             <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#c9f26b]">
               {nextOverHeading}
             </p>
-            <p className="mt-1 text-xs text-white/50">
+            <p className="mt-1 text-xs text-white/60">
               Total runs in this over, including wides, no-balls, byes, and leg-byes.
             </p>
 
@@ -278,7 +278,7 @@ export function PredictPanel({
                         type="button"
                       >
                         <span className="block text-sm font-bold tabular-nums">{bucket.label}</span>
-                        <span className="mt-0.5 block text-[0.65rem] text-white/45">{bucket.hint}</span>
+                        <span className="mt-0.5 block text-[0.65rem] text-white/60">{bucket.hint}</span>
                       </button>
                     );
                   })}
@@ -329,7 +329,7 @@ export function PredictPanel({
                     <p className="font-semibold text-white/85">
                       Innings {item.innings} · Over {item.over}
                     </p>
-                    <p className="mt-0.5 text-[0.68rem] text-white/45">
+                    <p className="mt-0.5 text-[0.68rem] text-white/60">
                       Pick: <strong className="font-semibold text-white/70">{item.bucket} runs</strong>
                       {item.cycle !== matchCycle ? ` · Cycle ${item.cycle}` : ""}
                     </p>
@@ -357,7 +357,7 @@ export function PredictPanel({
         </div>
 
         {leaderboardLoading && leaderboard.length === 0 ? (
-          <div className="mt-3 h-32 animate-pulse rounded-xl border border-white/[0.08] bg-white/[0.025]" />
+          <div className="mt-3 h-32 animate-pulse motion-reduce:animate-none rounded-xl border border-white/[0.08] bg-white/[0.025]" />
         ) : leaderboardError ? (
           <div className="mt-3 rounded-xl border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-200" role="alert">
             <p>{leaderboardError}</p>
@@ -376,7 +376,7 @@ export function PredictPanel({
         ) : (
           <div className="mt-3 overflow-x-auto rounded-xl border border-white/[0.08]">
             <table className="w-full min-w-[300px] border-collapse text-left text-xs">
-              <thead className="bg-white/[0.045] text-[0.65rem] uppercase tracking-wide text-white/45">
+              <thead className="bg-white/[0.045] text-[0.65rem] uppercase tracking-wide text-white/60">
                 <tr>
                   <th className="w-12 px-3 py-2.5 font-semibold">#</th>
                   <th className="px-2 py-2.5 font-semibold">Fan</th>

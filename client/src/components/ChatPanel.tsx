@@ -108,7 +108,7 @@ export function ChatPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-white/90">Match chat</h2>
-          <p className="mt-1 text-xs text-white/45">Keep it about the cricket. Messages are limited to 300 characters.</p>
+          <p className="mt-1 text-xs text-white/60">Keep it about the cricket. Messages are limited to 300 characters.</p>
         </div>
         <span className="rounded-full border border-white/10 px-2.5 py-1 text-[0.68rem] text-white/55" aria-live="polite">
           {connection === "live" ? "Live chat" : "Chat reconnects with the match"}
@@ -124,9 +124,9 @@ export function ChatPanel({
       >
         {loading && messages.length === 0 ? (
           <div className="space-y-3" aria-busy="true">
-            <div className="h-12 animate-pulse rounded-lg bg-white/[0.04]" />
-            <div className="h-12 animate-pulse rounded-lg bg-white/[0.04]" />
-            <p className="text-center text-xs text-white/45">Loading chat…</p>
+            <div className="h-12 animate-pulse motion-reduce:animate-none rounded-lg bg-white/[0.04]" />
+            <div className="h-12 animate-pulse motion-reduce:animate-none rounded-lg bg-white/[0.04]" />
+            <p className="text-center text-xs text-white/60">Loading chat…</p>
           </div>
         ) : historyError && messages.length === 0 ? (
           <div className="py-6 text-center" role="alert">
@@ -140,7 +140,7 @@ export function ChatPanel({
             </button>
           </div>
         ) : messages.length === 0 ? (
-          <p className="py-10 text-center text-sm text-white/45">No messages yet. Start the matchday conversation.</p>
+          <p className="py-10 text-center text-sm text-white/60">No messages yet. Start the matchday conversation.</p>
         ) : (
           <ol className="space-y-3">
             {messages.map((message) => (
@@ -154,7 +154,7 @@ export function ChatPanel({
                 <div className="min-w-0 flex-1 rounded-lg bg-white/[0.035] px-3 py-2">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <span className="truncate text-xs font-semibold text-white/80">{message.name}</span>
-                    <time className="shrink-0 text-[0.62rem] text-white/35" dateTime={message.createdAt}>
+                    <time className="shrink-0 text-[0.62rem] text-white/60" dateTime={message.createdAt}>
                       {new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                     </time>
                   </div>
@@ -198,7 +198,8 @@ export function ChatPanel({
             Your message
           </label>
           <textarea
-            className="min-h-20 w-full resize-y rounded-xl border border-white/10 bg-[#101719] px-3 py-2.5 text-sm text-white outline-none placeholder:text-white/30 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
+            aria-describedby="chat-message-count"
+            className="min-h-20 w-full resize-y rounded-xl border border-white/10 bg-[#101719] px-3 py-2.5 text-sm text-white outline-none placeholder:text-white/60 focus:border-[#c9f26b]/70 focus:ring-2 focus:ring-[#c9f26b]/15"
             id="chat-message"
             maxLength={300}
             onChange={(event) => {
@@ -209,7 +210,7 @@ export function ChatPanel({
             value={draft}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[0.68rem] text-white/40">{draft.length}/300</span>
+            <span className="text-[0.68rem] text-white/60" id="chat-message-count">{draft.length}/300 characters</span>
             <button
               className="rounded-lg bg-[#c9f26b] px-4 py-2 text-xs font-semibold text-[#172019] transition hover:bg-[#d7f88b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9f26b] disabled:cursor-not-allowed disabled:opacity-50"
               disabled={sending || draft.trim().length === 0 || draft.trim().length > 300}

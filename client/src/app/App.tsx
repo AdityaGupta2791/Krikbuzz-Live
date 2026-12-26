@@ -33,7 +33,7 @@ function HealthIndicator({ health }: { health: HealthState }) {
     <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/[0.035] px-3 py-2 text-xs text-white/60 sm:flex" aria-live="polite">
       <span
         aria-hidden="true"
-        className={`h-2 w-2 rounded-full ${health === "online" ? "bg-[#c9f26b]" : health === "offline" ? "bg-rose-400" : "animate-pulse bg-amber-300"}`}
+        className={`h-2 w-2 rounded-full ${health === "online" ? "bg-[#c9f26b]" : health === "offline" ? "bg-rose-400" : "animate-pulse motion-reduce:animate-none bg-amber-300"}`}
       />
       {healthLabel}
     </div>
@@ -117,6 +117,12 @@ export default function App() {
       <div className="pointer-events-none fixed -bottom-72 -left-40 h-[38rem] w-[38rem] rounded-full bg-[#84b7a7]/10 blur-3xl" />
 
       <div className="relative mx-auto flex min-h-screen w-full max-w-7xl flex-col px-5 sm:px-8 lg:px-12">
+        <a
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#c9f26b] focus:px-4 focus:py-3 focus:font-semibold focus:text-[#172019] focus:outline-2 focus:outline-offset-2 focus:outline-white"
+          href="#match-centre"
+        >
+          Skip to match content
+        </a>
         <header className="flex items-center justify-between gap-4 border-b border-white/10 py-6">
             <a className="flex items-center gap-3 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#c9f26b]" href="/match/demo" aria-label="Krikbuzz Live match centre" onClick={(event) => { event.preventDefault(); navigate("/match/demo"); }}>
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#c9f26b] text-sm font-black tracking-tight text-[#172019]">
@@ -124,7 +130,7 @@ export default function App() {
             </span>
             <span>
               <span className="block text-sm font-bold tracking-wide">Krikbuzz</span>
-              <span className="block text-[0.65rem] font-semibold uppercase tracking-[0.24em] text-white/45">Live</span>
+              <span className="block text-[0.65rem] font-semibold uppercase tracking-[0.24em] text-white/60">Live</span>
             </span>
           </a>
 
@@ -175,7 +181,7 @@ export default function App() {
           session={session}
         />
 
-        <footer className="flex items-center justify-between border-t border-white/10 py-5 text-[0.65rem] uppercase tracking-[0.18em] text-white/35 sm:hidden" aria-live="polite">
+        <footer className="flex items-center justify-between border-t border-white/10 py-5 text-[0.65rem] uppercase tracking-[0.18em] text-white/60 sm:hidden" aria-live="polite">
           <span>Krikbuzz Live</span>
           <span>{healthLabel}</span>
         </footer>
