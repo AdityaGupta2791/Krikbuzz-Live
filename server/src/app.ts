@@ -6,6 +6,7 @@ import { AskController } from "./controllers/askController.js";
 import { ChatController } from "./controllers/chatController.js";
 import { MatchController } from "./controllers/matchController.js";
 import { PredictionController } from "./controllers/predictionController.js";
+import { InningsSummaryController } from "./controllers/inningsSummaryController.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { createAuthRoutes } from "./routes/authRoutes.js";
 import { createMatchRoutes } from "./routes/matchRoutes.js";
@@ -17,6 +18,7 @@ export interface AppOptions {
   chatController?: ChatController;
   matchController?: MatchController;
   predictionController?: PredictionController;
+  inningsSummaryController?: InningsSummaryController;
   jwtSecret?: string;
 }
 
@@ -46,6 +48,7 @@ export function createApp(options: AppOptions = {}) {
         options.predictionController,
         options.chatController,
         options.askController,
+        options.inningsSummaryController,
       ),
     );
   }

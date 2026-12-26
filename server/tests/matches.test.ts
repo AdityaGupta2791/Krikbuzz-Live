@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { CommentaryCache } from "../src/ai/commentaryCache.js";
 import { MatchController } from "../src/controllers/matchController.js";
 import { summarizeBalls } from "../src/cricket/rules.js";
 import type { BallMessage } from "../src/cricket/types.js";
@@ -296,5 +297,37 @@ describe("matches API contract and simulator", () => {
     expect(balls.map((ball) => ball.seq)).toEqual(
       Array.from({ length: balls.length }, (_, index) => index + 1),
     );
+  });
+
+  it("schedules completed-innings work without waiting on it in the ball path", async () => {
+    const repository = new MemoryMatchRepository();
+    const eventBus = new InMemoryEventBus();
+    const generatedScript = generateDemoScript();
+    const script = {
+      ...generatedScript,
+      deliveries: Array.from({ length: 120 }, () => ({
+        runsOffBat: 0,
+        extraType: null,
+        extraRuns: 0,
+        wicket: null,
+      })),
+    };
+    let completedInnings: { matchId: string; cycle: number; innings: 1 | 2 } | null = null;
+    const ballService = new BallService(
+      repository,
+      eventBus,
+      script,
+      new CommentaryCache(),
+      (event) => {
+        completedInnings = event;
+        return new Promise<void>(() => {});
+      },
+    );
+    await ballService.ensureDemoMatch();
+
+    const recorded = await ballService.simulate(DEMO_MATCH_ID, 120);
+
+    expect(recorded).toHaveLength(120);
+    expect(completedInnings).toEqual({ matchId: DEMO_MATCH_ID, cycle: 1, innings: 1 });
   });
 });

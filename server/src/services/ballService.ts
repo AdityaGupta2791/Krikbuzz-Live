@@ -23,6 +23,14 @@ import {
 
 const DEFAULT_RECENT_BALLS_LIMIT = 50;
 
+export interface CompletedInningsEvent {
+  matchId: string;
+  cycle: number;
+  innings: 1 | 2;
+}
+
+export type CompletedInningsHandler = (event: CompletedInningsEvent) => void | Promise<void>;
+
 export interface MatchDetail {
   match: MatchSummary;
   score: ScoreSnapshot;
@@ -39,6 +47,7 @@ export class BallService {
     private readonly eventBus: EventBus,
     private readonly script: GeneratedScript,
     private readonly commentaryCache = new CommentaryCache(),
+    private readonly onInningsEnd?: CompletedInningsHandler,
   ) {}
 
   async ensureDemoMatch(): Promise<void> {
@@ -86,6 +95,7 @@ export class BallService {
 
   async recordNext(matchId: string): Promise<BallMessage> {
     return this.enqueue(matchId, async () => {
+      let completedInnings: CompletedInningsEvent | null = null;
       const { ball, leaderboard } = await this.repository.recordNextBall(matchId, (row) => {
         const shouldWrap =
           row.scriptPos >= this.script.deliveries.length || row.state.status === "completed";
@@ -99,6 +109,9 @@ export class BallService {
         }
 
         const { nextState, outcome } = applyDelivery(currentState, row.teams, delivery);
+        if (outcome.inningsEnded) {
+          completedInnings = { matchId: row.id, cycle, innings: outcome.innings };
+        }
         const seq = row.lastSeq + 1;
         const commentaryFacts = commentaryFactsFromOutcome(outcome);
         const commentaryKey = commentaryCacheKey(commentaryFacts);
@@ -146,6 +159,21 @@ export class BallService {
           matchId: ball.matchId,
           leaderboard,
         });
+      }
+      if (completedInnings && this.onInningsEnd) {
+        try {
+          void Promise.resolve(this.onInningsEnd(completedInnings)).catch((error: unknown) => {
+            console.warn("Could not schedule an innings summary", {
+              matchId,
+              error: error instanceof Error ? error.name : "UnknownError",
+            });
+          });
+        } catch (error: unknown) {
+          console.warn("Could not schedule an innings summary", {
+            matchId,
+            error: error instanceof Error ? error.name : "UnknownError",
+          });
+        }
       }
       return ball;
     });

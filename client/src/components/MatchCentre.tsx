@@ -3,6 +3,7 @@ import type { AuthSession } from "../api/auth.js";
 import { useMatchSocket } from "../hooks/useMatchSocket.js";
 import type { MatchConnection } from "../hooks/useMatchSocket.js";
 import type { BallMessage, ScorecardInnings } from "../api/match.js";
+import type { InningsSummary } from "../api/inningsSummary.js";
 import { scoreAnnouncementsForBalls } from "../lib/scoreAnnouncements.js";
 import { ChatPanel } from "./ChatPanel.js";
 import { AskPanel } from "./AskPanel.js";
@@ -131,12 +132,41 @@ function Scoreboard({
   );
 }
 
-function LivePanel({ balls }: { balls: BallMessage[] }) {
+function LivePanel({
+  balls,
+  summary,
+  summaryError,
+}: {
+  balls: BallMessage[];
+  summary: InningsSummary | null;
+  summaryError: string | null;
+}) {
   const recent = balls.slice(-6);
   const feed = balls.slice(-12).reverse();
 
   return (
     <div className="space-y-6" id="match-panel-live" role="tabpanel" aria-labelledby="match-tab-live">
+      {summary ? (
+        <section className="rounded-xl border border-[#c9f26b]/20 bg-[#c9f26b]/[0.045] p-4 sm:p-5" aria-labelledby="innings-summary-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-white/90" id="innings-summary-heading">Innings summary</h2>
+            <span className="text-[0.65rem] font-semibold uppercase tracking-wide text-[#c9f26b]/80">
+              {summary.source === "ai" ? "AI summary" : "Facts summary"}
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-white/60">{summary.battingTeam} · Innings {summary.innings}</p>
+          <p className="mt-3 text-sm leading-6 text-white/90">{summary.summary}</p>
+          <ul className="mt-3 space-y-2 text-xs leading-5 text-white/75">
+            {summary.highlights.map((highlight, index) => (
+              <li className="rounded-lg border border-white/[0.08] bg-black/10 px-3 py-2" key={`${summary.cycle}-${summary.innings}-${index}`}>
+                {highlight}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : summaryError ? (
+        <p className="rounded-xl border border-rose-300/20 bg-rose-400/[0.06] px-4 py-3 text-sm text-rose-100" role="status">{summaryError}</p>
+      ) : null}
       <section aria-labelledby="recent-heading">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-white/90" id="recent-heading">Last 6 balls</h2>
@@ -378,6 +408,8 @@ export function MatchCentre({
     balls,
     chatMessages,
     leaderboard,
+    inningsSummaries,
+    summariesError,
     loading,
     error,
     connection,
@@ -520,7 +552,7 @@ export function MatchCentre({
         </div>
         <div className="mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.018] p-4 sm:mt-6 sm:p-6">
           <div hidden={tab !== "live"}>
-            <LivePanel balls={balls} />
+            <LivePanel balls={balls} summary={inningsSummaries[0] ?? null} summaryError={summariesError} />
           </div>
           <div hidden={tab !== "scorecard"}>
             <ScorecardPanel

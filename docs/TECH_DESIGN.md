@@ -113,8 +113,18 @@ chat_messages (id bigserial primary key, match_id text, user_id uuid,
 commentary_cache (key text primary key, body text not null, model text,
                   created_at timestamptz default now());
 
-innings_summaries (key text primary key, match_id text, innings smallint,
-                   summary text, highlights jsonb, source text);
+innings_summaries (
+  key text primary key,
+  match_id text not null references matches(id),
+  cycle integer not null,
+  innings smallint not null check (innings in (1, 2)),
+  facts_hash text not null,
+  summary text not null,
+  highlights jsonb not null,              -- exactly 3 strings
+  source text not null,                   -- 'ai' | 'template'
+  created_at timestamptz not null,
+  unique (match_id, cycle, innings)
+);
 ```
 
 Migrations are plain SQL files, run at startup and recorded in `schema_migrations`.
@@ -304,7 +314,7 @@ Question classification chooses only the query; Gemini and the local matcher nev
 - Rate limit 10 questions per minute per user.
 
 ### 10.4 Innings summary (G2)
-Compute facts (total, wickets, top two batters, best bowler, biggest over, boundaries). Gemini returns `{summary, highlights: [3 strings]}`. Reject any number not in the facts and fall back to a template. Cache by facts hash.
+Compute facts (total, wickets, top two batters, best bowler, biggest over, boundaries). Best bowler is most wickets, then fewest runs conceded, then name alphabetically. If multiple overs tie for the biggest, report all of them. Gemini returns `{summary, highlights: [3 strings]}`. Require exactly three non-empty highlights and reject any numeric value that is not in the computed facts; use a computed template if the response is invalid or Gemini is unavailable. Persist by match, cycle, innings, and facts hash so repeated demo cycles keep separate summaries. Schedule generation after the ending ball commits; never await Gemini in the ball path. Publish an `innings_summary` event when the saved summary is ready and serve persisted summaries from `GET /api/matches/:id/summaries`.
 
 ### 10.5 Voice (bonus)
 Browser `SpeechRecognition` / `webkitSpeechRecognition` with `lang = "en-IN"`, then the normal ask endpoint. Optional read-aloud with `speechSynthesis`. Hide the mic if unsupported.

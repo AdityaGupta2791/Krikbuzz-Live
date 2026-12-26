@@ -5,11 +5,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import type { AuthResponse } from "../src/auth/types.js";
 import type { ChatModerator } from "../src/ai/chatModeration.js";
+import type { GeminiClient } from "../src/ai/geminiClient.js";
 import { commentaryCacheKey, commentaryFactsFromBall } from "../src/ai/commentary.js";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
 import { AuthController } from "../src/controllers/authController.js";
 import { ChatController } from "../src/controllers/chatController.js";
+import { InningsSummaryController } from "../src/controllers/inningsSummaryController.js";
 import { MatchController } from "../src/controllers/matchController.js";
 import { PredictionController } from "../src/controllers/predictionController.js";
 import {
@@ -25,11 +27,13 @@ import { AppError } from "../src/errors/appError.js";
 import { InMemoryEventBus } from "../src/realtime/eventBus.js";
 import { PostgresChatRepository } from "../src/repositories/chatRepository.js";
 import { PostgresCommentaryRepository } from "../src/repositories/commentaryRepository.js";
+import { PostgresInningsSummaryRepository } from "../src/repositories/inningsSummaryRepository.js";
 import { PostgresMatchRepository } from "../src/repositories/matchRepository.js";
 import { PostgresPredictionRepository } from "../src/repositories/predictionRepository.js";
 import { PostgresUserRepository } from "../src/repositories/userRepository.js";
 import { AuthService } from "../src/services/authService.js";
 import { ChatService } from "../src/services/chatService.js";
+import { InningsSummaryService } from "../src/services/inningsSummaryService.js";
 import { BallService } from "../src/services/ballService.js";
 import { PredictionService } from "../src/services/predictionService.js";
 import { SlidingWindowRateLimiter } from "../src/ai/rateLimiter.js";
@@ -114,7 +118,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
 
     // Reset only application tables so fresh migrations and RLS are verified cleanly.
     await pool.query(
-      "DROP TABLE IF EXISTS commentary_cache, chat_messages, predictions, balls, matches, users, schema_migrations CASCADE",
+      "DROP TABLE IF EXISTS innings_summaries, commentary_cache, chat_messages, predictions, balls, matches, users, schema_migrations CASCADE",
     );
 
     userRepository = new PostgresUserRepository(pool);
@@ -127,6 +131,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
     if (pool) {
       await pool.query("DELETE FROM predictions").catch(() => undefined);
       await pool.query("DELETE FROM chat_messages").catch(() => undefined);
+      await pool.query("DELETE FROM innings_summaries").catch(() => undefined);
       await pool.query("DELETE FROM commentary_cache").catch(() => undefined);
       await pool.query("DELETE FROM balls").catch(() => undefined);
       await pool.query("DELETE FROM matches").catch(() => undefined);
@@ -147,6 +152,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
       "predictions",
       "chat_messages",
       "commentary_cache",
+      "innings_summaries",
     ];
     const rlsResult = await pool.query<{ relname: string; relrowsecurity: boolean }>(
       `SELECT c.relname, c.relrowsecurity
@@ -178,8 +184,61 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
       "003_predictions.sql",
       "004_chat_messages.sql",
       "005_commentary_cache.sql",
+      "006_innings_summaries.sql",
     ]);
   }, 60_000);
+
+  it("persists and serves completed innings summaries", async () => {
+    const matchId = "z-innings-summary-integration";
+    await matchRepository.ensureMatch({
+      id: matchId,
+      title: "Innings summary integration match",
+      teams: script.teams,
+      state: createInitialMatchState(script.teams),
+    });
+    const summaryRepository = new PostgresInningsSummaryRepository(pool);
+    const saved = await summaryRepository.save({
+      matchId,
+      cycle: 1,
+      innings: 1,
+      factsHash: "integration-facts-hash",
+      summary: "Harbour Hawks finished on 42/1 in 6.0 overs.",
+      highlights: ["Asha Rao made 24.", "Kavi Sen took 1 wicket.", "The innings had 4 fours and 2 sixes."],
+      source: "template",
+      createdAt: new Date().toISOString(),
+    });
+    const gemini: GeminiClient = { generate: async () => "{}" };
+    const summaryService = new InningsSummaryService(
+      matchRepository,
+      summaryRepository,
+      gemini,
+      new InMemoryEventBus(),
+    );
+    const app = createApp({
+      inningsSummaryController: new InningsSummaryController(summaryService),
+      matchController: new MatchController(ballService),
+      jwtSecret,
+    });
+
+    const response = await request(app).get(`/api/matches/${matchId}/summaries`);
+    expect(response.status).toBe(200);
+    expect(response.body.summaries).toEqual([
+      {
+        matchId,
+        cycle: 1,
+        innings: 1,
+        summary: saved.summary,
+        highlights: saved.highlights,
+        source: "template",
+        createdAt: saved.createdAt,
+      },
+    ]);
+    expect(await summaryRepository.get(matchId, 1, 1)).toMatchObject({ factsHash: "integration-facts-hash" });
+
+    const missing = await request(app).get("/api/matches/missing-summary-match/summaries");
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe("MATCH_NOT_FOUND");
+  }, 30_000);
 
   it("persists commentary cache entries and updates stored ball payloads", async () => {
     const matchId = "z-commentary-integration";

@@ -6,5 +6,5 @@ migration runs in its own transaction.
 
 Any migration that creates a table must enable row-level security on that table
 and must not add policies. The migration runner creates and protects the
-`schema_migrations` metadata table itself. Module 1 adds the first application
-table migration.
+`schema_migrations` metadata table itself. Add a new numbered migration for each
+schema change; do not edit an applied migration.

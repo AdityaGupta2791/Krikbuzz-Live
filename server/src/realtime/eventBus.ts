@@ -22,7 +22,24 @@ export interface CommentaryMessageEvent {
   source: "ai";
 }
 
-export type MatchEvent = BallMessage | LeaderboardMessage | ChatMessageEvent | CommentaryMessageEvent;
+export interface InningsSummaryMessageEvent {
+  type: "innings_summary";
+  matchId: string;
+  cycle: number;
+  innings: 1 | 2;
+  battingTeam: string;
+  summary: string;
+  highlights: string[];
+  source: "ai" | "template";
+  createdAt: string;
+}
+
+export type MatchEvent =
+  | BallMessage
+  | LeaderboardMessage
+  | ChatMessageEvent
+  | CommentaryMessageEvent
+  | InningsSummaryMessageEvent;
 
 export type MatchEventHandler = (event: MatchEvent) => void;
 

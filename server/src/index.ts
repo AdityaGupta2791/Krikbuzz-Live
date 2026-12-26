@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { ChatModerationService } from "./ai/chatModeration.js";
 import { AskController } from "./controllers/askController.js";
+import { InningsSummaryController } from "./controllers/inningsSummaryController.js";
 import { CommentaryCache } from "./ai/commentaryCache.js";
 import { CommentaryWorker } from "./ai/commentaryWorker.js";
 import { createGeminiClient } from "./ai/geminiClient.js";
@@ -17,12 +18,14 @@ import { InMemoryEventBus } from "./realtime/eventBus.js";
 import { createWsServer } from "./realtime/wsServer.js";
 import { PostgresMatchRepository } from "./repositories/matchRepository.js";
 import { PostgresCommentaryRepository } from "./repositories/commentaryRepository.js";
+import { PostgresInningsSummaryRepository } from "./repositories/inningsSummaryRepository.js";
 import { PostgresChatRepository } from "./repositories/chatRepository.js";
 import { PostgresPredictionRepository } from "./repositories/predictionRepository.js";
 import { PostgresUserRepository } from "./repositories/userRepository.js";
 import { AuthService } from "./services/authService.js";
 import { ChatService } from "./services/chatService.js";
 import { AskService } from "./services/askService.js";
+import { InningsSummaryService } from "./services/inningsSummaryService.js";
 import { BallService } from "./services/ballService.js";
 import { PredictionService } from "./services/predictionService.js";
 import { RetentionJob } from "./simulator/retentionJob.js";
@@ -38,7 +41,6 @@ async function startServer(): Promise<void> {
   const commentaryCache = new CommentaryCache();
   const commentaryRepository = new PostgresCommentaryRepository(pool);
   const matchRepository = new PostgresMatchRepository(pool);
-  const ballService = new BallService(matchRepository, eventBus, script, commentaryCache);
   const predictionService = new PredictionService(
     new PostgresPredictionRepository(pool),
     script.finalOver,
@@ -48,6 +50,32 @@ async function startServer(): Promise<void> {
     primaryModel: config.GEMINI_MODEL_PRIMARY,
     fallbackModel: config.GEMINI_MODEL_FALLBACK,
   });
+  const inningsSummaryService = new InningsSummaryService(
+    matchRepository,
+    new PostgresInningsSummaryRepository(pool),
+    geminiClient,
+    eventBus,
+  );
+  const ballService = new BallService(
+    matchRepository,
+    eventBus,
+    script,
+    commentaryCache,
+    (event) => {
+      void inningsSummaryService.generateForCompletedInnings(
+        event.matchId,
+        event.cycle,
+        event.innings,
+      ).catch((error: unknown) => {
+        console.warn("Innings summary generation failed", {
+          matchId: event.matchId,
+          cycle: event.cycle,
+          innings: event.innings,
+          error: error instanceof Error ? error.name : "UnknownError",
+        });
+      });
+    },
+  );
   const commentaryWorker = new CommentaryWorker(
     geminiClient,
     commentaryRepository,
@@ -73,6 +101,7 @@ async function startServer(): Promise<void> {
     await authService.seedAdmin(config.ADMIN_EMAIL, config.ADMIN_PASSWORD);
     await ballService.ensureDemoMatch();
     await commentaryWorker.loadCache();
+    await inningsSummaryService.resumeCompletedInnings(DEMO_MATCH_ID);
   } catch (error: unknown) {
     await pool.end();
     throw error;
@@ -81,6 +110,7 @@ async function startServer(): Promise<void> {
   const app = createApp({
     authController: new AuthController(authService),
     askController: new AskController(askService),
+    inningsSummaryController: new InningsSummaryController(inningsSummaryService),
     chatController: new ChatController(chatService),
     matchController: new MatchController(ballService),
     predictionController: new PredictionController(predictionService),

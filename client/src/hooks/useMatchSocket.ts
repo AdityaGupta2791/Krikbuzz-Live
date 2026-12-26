@@ -5,6 +5,8 @@ import { chatEventSchema } from "../api/chat.js";
 import type { ChatMessage } from "../api/chat.js";
 import { leaderboardMessageSchema } from "../api/predictions.js";
 import type { LeaderboardEntry } from "../api/predictions.js";
+import { getInningsSummaries, inningsSummaryEventSchema } from "../api/inningsSummary.js";
+import type { InningsSummary } from "../api/inningsSummary.js";
 
 export type MatchConnection = "connecting" | "live" | "reconnecting" | "catching-up";
 
@@ -13,6 +15,8 @@ interface MatchSocketState {
   balls: BallMessage[];
   chatMessages: ChatMessage[];
   leaderboard: LeaderboardEntry[] | null;
+  inningsSummaries: InningsSummary[];
+  summariesError: string | null;
   loading: boolean;
   error: string | null;
   connection: MatchConnection;
@@ -24,6 +28,18 @@ interface MatchSocketState {
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
+}
+
+function mergeInningsSummary(
+  current: InningsSummary[],
+  incoming: InningsSummary,
+): InningsSummary[] {
+  return [
+    ...current.filter((summary) => !(summary.cycle === incoming.cycle && summary.innings === incoming.innings)),
+    incoming,
+  ]
+    .sort((left, right) => right.cycle - left.cycle || right.innings - left.innings)
+    .slice(0, 20);
 }
 
 function getWebSocketUrl(matchId: string, since: number): URL {
@@ -39,6 +55,8 @@ export function useMatchSocket(matchId: string): MatchSocketState {
   const [balls, setBalls] = useState<BallMessage[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[] | null>(null);
+  const [inningsSummaries, setInningsSummaries] = useState<InningsSummary[]>([]);
+  const [summariesError, setSummariesError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [connection, setConnection] = useState<MatchConnection>("connecting");
@@ -98,7 +116,25 @@ export function useMatchSocket(matchId: string): MatchSocketState {
 
     setLoading(true);
     setError(null);
+    setInningsSummaries([]);
+    setSummariesError(null);
     setConnection("connecting");
+
+    void getInningsSummaries(matchId, controller.signal)
+      .then((summaries) => {
+        if (!active) return;
+        setInningsSummaries((current) => summaries.reduce(mergeInningsSummary, current));
+        setSummariesError(null);
+      })
+      .catch((summaryLoadError: unknown) => {
+        if (active && !controller.signal.aborted && !isAbortError(summaryLoadError)) {
+          setSummariesError(
+            summaryLoadError instanceof Error
+              ? summaryLoadError.message
+              : "Innings summaries could not be loaded.",
+          );
+        }
+      });
 
     function applyBall(ball: BallMessage): void {
       if (ball.seq !== sequence + 1) {
@@ -294,6 +330,12 @@ export function useMatchSocket(matchId: string): MatchSocketState {
           setLeaderboard(leaderboardParsed.data.leaderboard);
           return;
         }
+        const summaryParsed = inningsSummaryEventSchema.safeParse(raw);
+        if (summaryParsed.success && summaryParsed.data.matchId === matchId) {
+          setInningsSummaries((current) => mergeInningsSummary(current, summaryParsed.data));
+          setSummariesError(null);
+          return;
+        }
         const parsed = ballMessageSchema.safeParse(raw);
         if (!parsed.success || parsed.data.matchId !== matchId || parsed.data.seq <= sequence) {
           return;
@@ -403,6 +445,8 @@ export function useMatchSocket(matchId: string): MatchSocketState {
     balls,
     chatMessages,
     leaderboard,
+    inningsSummaries,
+    summariesError,
     loading,
     error,
     connection,
