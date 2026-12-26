@@ -53,6 +53,13 @@ export function createPoolConfig(config: AppConfig): PoolConfig {
 
 export function createPool(config: AppConfig): Pool {
   const pool = new Pool(createPoolConfig(config));
+  pool.on("connect", (client) => {
+    // A checked-out client can emit a late socket error after its query callback
+    // has already run, when pg-pool's temporary query listener is gone.
+    client.on("error", (error: Error) => {
+      console.warn("PostgreSQL client connection failed; the pool will replace it:", error.message);
+    });
+  });
   pool.on("error", (error: Error) => {
     // pg-pool has already removed this idle client; the next query can open a replacement.
     console.warn("PostgreSQL idle client disconnected; the pool discarded it:", error.message);

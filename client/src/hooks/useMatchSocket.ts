@@ -7,6 +7,8 @@ import { leaderboardMessageSchema } from "../api/predictions.js";
 import type { LeaderboardEntry } from "../api/predictions.js";
 import { getInningsSummaries, inningsSummaryEventSchema } from "../api/inningsSummary.js";
 import type { InningsSummary } from "../api/inningsSummary.js";
+import { mergeInningsSummary } from "../lib/inningsSummaryView.js";
+import { BallStreamWatchdog } from "../lib/ballStreamWatchdog.js";
 
 export type MatchConnection = "connecting" | "live" | "reconnecting" | "catching-up";
 
@@ -28,18 +30,6 @@ interface MatchSocketState {
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
-}
-
-function mergeInningsSummary(
-  current: InningsSummary[],
-  incoming: InningsSummary,
-): InningsSummary[] {
-  return [
-    ...current.filter((summary) => !(summary.cycle === incoming.cycle && summary.innings === incoming.innings)),
-    incoming,
-  ]
-    .sort((left, right) => right.cycle - left.cycle || right.innings - left.innings)
-    .slice(0, 20);
 }
 
 function getWebSocketUrl(matchId: string, since: number): URL {
@@ -103,13 +93,19 @@ export function useMatchSocket(matchId: string): MatchSocketState {
     let active = true;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let initialLoadRetryTimer: number | null = null;
+    let ballStreamWatchdog: BallStreamWatchdog | null = null;
     let retryCount = 0;
+    let initialLoadRetryCount = 0;
+    let initialLoadAttempt = 0;
+    let initialLoadController: AbortController | null = null;
     let sequence = 0;
     let cycle = 0;
     let innings: 1 | 2 = 1;
     let feed: BallMessage[] = [];
     let recovery: Promise<void> | null = null;
     let loaded = false;
+    let summaryRequestVersion = 0;
     const pending = new Map<number, BallMessage>();
     const commentaryBySeq = new Map<number, CommentaryMessage>();
     const controller = new AbortController();
@@ -120,21 +116,31 @@ export function useMatchSocket(matchId: string): MatchSocketState {
     setSummariesError(null);
     setConnection("connecting");
 
-    void getInningsSummaries(matchId, controller.signal)
-      .then((summaries) => {
+    async function refreshInningsSummaries(): Promise<void> {
+      summaryRequestVersion += 1;
+      const requestVersion = summaryRequestVersion;
+      try {
+        const summaries = await getInningsSummaries(matchId, controller.signal);
         if (!active) return;
         setInningsSummaries((current) => summaries.reduce(mergeInningsSummary, current));
-        setSummariesError(null);
-      })
-      .catch((summaryLoadError: unknown) => {
-        if (active && !controller.signal.aborted && !isAbortError(summaryLoadError)) {
+        if (requestVersion === summaryRequestVersion) setSummariesError(null);
+      } catch (summaryLoadError: unknown) {
+        if (
+          active &&
+          requestVersion === summaryRequestVersion &&
+          !controller.signal.aborted &&
+          !isAbortError(summaryLoadError)
+        ) {
           setSummariesError(
             summaryLoadError instanceof Error
               ? summaryLoadError.message
               : "Innings summaries could not be loaded.",
           );
         }
-      });
+      }
+    }
+
+    void refreshInningsSummaries();
 
     function applyBall(ball: BallMessage): void {
       if (ball.seq !== sequence + 1) {
@@ -146,6 +152,7 @@ export function useMatchSocket(matchId: string): MatchSocketState {
         commentaryBySeq.delete(ball.seq);
       }
       sequence = ball.seq;
+      ballStreamWatchdog?.reportBall();
       const cycleChanged = ball.cycle !== cycle;
       const inningsChanged = ball.innings !== innings;
       if (cycleChanged) {
@@ -284,6 +291,19 @@ export function useMatchSocket(matchId: string): MatchSocketState {
       }, delay);
     }
 
+    function scheduleInitialLoadRetry(): void {
+      if (!active || loaded || initialLoadRetryTimer !== null) {
+        return;
+      }
+      const delay = Math.min(1_000 * 2 ** Math.min(initialLoadRetryCount, 4), 10_000)
+        + Math.floor(Math.random() * 251);
+      initialLoadRetryCount += 1;
+      initialLoadRetryTimer = window.setTimeout(() => {
+        initialLoadRetryTimer = null;
+        void start();
+      }, delay);
+    }
+
     function openSocket(): void {
       if (!active || !loaded) {
         return;
@@ -298,6 +318,16 @@ export function useMatchSocket(matchId: string): MatchSocketState {
         }
         retryCount = 0;
         setConnection("live");
+        ballStreamWatchdog?.stop();
+        ballStreamWatchdog = new BallStreamWatchdog(() => {
+          if (!active) return;
+          setConnection("reconnecting");
+          if (socket?.readyState === WebSocket.OPEN) {
+            socket.close(4001, "No new ball received; reconnecting to replay");
+          }
+        });
+        ballStreamWatchdog.start();
+        void refreshInningsSummaries();
         if (pending.size > 0) {
           void recoverPending();
         }
@@ -351,6 +381,7 @@ export function useMatchSocket(matchId: string): MatchSocketState {
       };
       nextSocket.onerror = () => nextSocket.close();
       nextSocket.onclose = () => {
+        ballStreamWatchdog?.stop();
         if (socket === nextSocket) {
           socket = null;
         }
@@ -378,27 +409,56 @@ export function useMatchSocket(matchId: string): MatchSocketState {
         socket.close();
         socket = null;
       }
+      ballStreamWatchdog?.stop();
       retryCount = Math.max(1, retryCount);
       openSocket();
     }
 
+    function reconnectOrRetryInitialLoad(force: boolean): void {
+      if (!active || document.visibilityState === "hidden") {
+        return;
+      }
+      if (loaded) {
+        reconnectImmediately(force);
+        return;
+      }
+      if (initialLoadRetryTimer !== null) {
+        window.clearTimeout(initialLoadRetryTimer);
+        initialLoadRetryTimer = null;
+      }
+      initialLoadRetryCount = 0;
+      void start();
+    }
+
     const onOnline = () => {
-      reconnectImmediately(true);
+      reconnectOrRetryInitialLoad(true);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        reconnectImmediately(false);
+        reconnectOrRetryInitialLoad(false);
       }
     };
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     async function start(): Promise<void> {
+      if (!active || loaded) {
+        return;
+      }
+      const attempt = ++initialLoadAttempt;
+      initialLoadController?.abort();
+      const loadController = new AbortController();
+      initialLoadController = loadController;
       try {
-        const initial = await getMatchDetail(matchId, controller.signal);
-        if (!active) {
+        const initial = await getMatchDetail(matchId, loadController.signal);
+        if (!active || attempt !== initialLoadAttempt) {
           return;
         }
+        if (initialLoadRetryTimer !== null) {
+          window.clearTimeout(initialLoadRetryTimer);
+          initialLoadRetryTimer = null;
+        }
+        initialLoadRetryCount = 0;
         sequence = initial.lastSeq;
         cycle = initial.match.cycle;
         innings = initial.match.innings;
@@ -408,10 +468,16 @@ export function useMatchSocket(matchId: string): MatchSocketState {
         setDetail(initial);
         setBalls(feed);
         setLoading(false);
+        setError(null);
         loaded = true;
         openSocket();
       } catch (loadError: unknown) {
-        if (active && !controller.signal.aborted && !isAbortError(loadError)) {
+        if (
+          active &&
+          attempt === initialLoadAttempt &&
+          !loadController.signal.aborted &&
+          !isAbortError(loadError)
+        ) {
           setError(
             loadError instanceof Error
               ? loadError.message
@@ -419,6 +485,11 @@ export function useMatchSocket(matchId: string): MatchSocketState {
           );
           setLoading(false);
           setConnection("reconnecting");
+          scheduleInitialLoadRetry();
+        }
+      } finally {
+        if (initialLoadController === loadController) {
+          initialLoadController = null;
         }
       }
     }
@@ -428,8 +499,13 @@ export function useMatchSocket(matchId: string): MatchSocketState {
     return () => {
       active = false;
       controller.abort();
+      initialLoadController?.abort();
+      ballStreamWatchdog?.stop();
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
+      }
+      if (initialLoadRetryTimer !== null) {
+        window.clearTimeout(initialLoadRetryTimer);
       }
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisibilityChange);

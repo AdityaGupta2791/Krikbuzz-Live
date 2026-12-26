@@ -13,6 +13,7 @@ import type {
   ScoreSnapshot,
 } from "../cricket/types.js";
 import { AppError } from "../errors/appError.js";
+import { beginTransaction } from "./transaction.js";
 
 export interface MatchRow {
   id: string;
@@ -240,7 +241,7 @@ export class PostgresMatchRepository implements MatchRepository {
   ): Promise<RecordBallResult> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginTransaction(client);
 
       const locked = await client.query<RawMatchRow>(
         `SELECT id, title, teams, last_seq, cycle, script_pos, state

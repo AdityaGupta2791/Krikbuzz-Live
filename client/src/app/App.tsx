@@ -24,9 +24,9 @@ function pageFromPath(path: string): Page {
 
 function HealthIndicator({ health }: { health: HealthState }) {
   const healthLabel = {
-    checking: "Checking service",
-    online: "Service online",
-    offline: "Service unavailable",
+    checking: "Checking API",
+    online: "API online",
+    offline: "API unavailable",
   }[health];
 
   return (
@@ -106,9 +106,9 @@ export default function App() {
   }
 
   const healthLabel = {
-    checking: "Checking service",
-    online: "Service online",
-    offline: "Service unavailable",
+    checking: "Checking API",
+    online: "API online",
+    offline: "API unavailable",
   }[health];
 
   return (

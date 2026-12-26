@@ -1,7 +1,12 @@
-import { generateInningsSummary, inningsSummaryFactsHash } from "../ai/inningsSummary.js";
+import {
+  fallbackInningsSummary,
+  generateInningsSummary,
+  inningsSummaryFactsHash,
+} from "../ai/inningsSummary.js";
 import type { GeminiClient } from "../ai/geminiClient.js";
 import {
   calculateInningsSummaryFacts,
+  type InningsSummaryFacts,
   type InningsSummaryRecord,
 } from "../cricket/inningsSummary.js";
 import type { EventBus } from "../realtime/eventBus.js";
@@ -28,6 +33,7 @@ function toView(record: InningsSummaryRecord, teams: MatchRow["teams"]): Innings
 
 export class InningsSummaryService {
   private readonly pending = new Map<string, Promise<InningsSummaryRecord | null>>();
+  private readonly aiEnhancements = new Map<string, Promise<void>>();
 
   constructor(
     private readonly matches: Pick<MatchRepository, "findById" | "getBallsForCycle">,
@@ -101,9 +107,12 @@ export class InningsSummaryService {
     );
     const factsHash = inningsSummaryFactsHash(facts);
     const existing = await this.summaries.get(matchId, cycle, innings);
-    if (existing?.factsHash === factsHash) return existing;
+    if (existing?.factsHash === factsHash) {
+      if (existing.source === "template") this.startAiEnhancement(existing, facts);
+      return existing;
+    }
 
-    const content = await generateInningsSummary(facts, this.gemini);
+    const content = fallbackInningsSummary(facts);
     const saved = await this.summaries.save({
       matchId,
       cycle,
@@ -112,18 +121,59 @@ export class InningsSummaryService {
       ...content,
       createdAt: new Date().toISOString(),
     });
-    const event = {
-      type: "innings_summary" as const,
-      matchId: saved.matchId,
-      cycle: saved.cycle,
-      innings: saved.innings,
-      battingTeam: facts.battingTeam,
-      summary: saved.summary,
-      highlights: saved.highlights,
-      source: saved.source,
-      createdAt: saved.createdAt,
-    };
-    await this.eventBus.publish(event);
+    await this.publishSummary(saved, facts.battingTeam);
+    this.startAiEnhancement(saved, facts);
     return saved;
+  }
+
+  private startAiEnhancement(
+    record: InningsSummaryRecord,
+    facts: InningsSummaryFacts,
+  ): void {
+    const key = `${record.matchId}:${record.cycle}:${record.innings}`;
+    if (this.aiEnhancements.has(key)) return;
+
+    const task = this.enhanceWithAi(record, facts).finally(() => {
+      if (this.aiEnhancements.get(key) === task) this.aiEnhancements.delete(key);
+    });
+    this.aiEnhancements.set(key, task);
+  }
+
+  private async enhanceWithAi(
+    record: InningsSummaryRecord,
+    facts: InningsSummaryFacts,
+  ): Promise<void> {
+    try {
+      const content = await generateInningsSummary(facts, this.gemini);
+      if (content.source !== "ai") return;
+
+      const saved = await this.summaries.save({
+        ...record,
+        ...content,
+        createdAt: new Date().toISOString(),
+      });
+      await this.publishSummary(saved, facts.battingTeam);
+    } catch (error: unknown) {
+      console.warn("Could not enhance innings summary with Gemini", {
+        matchId: record.matchId,
+        cycle: record.cycle,
+        innings: record.innings,
+        error: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+  }
+
+  private async publishSummary(record: InningsSummaryRecord, battingTeam: string): Promise<void> {
+    await this.eventBus.publish({
+      type: "innings_summary" as const,
+      matchId: record.matchId,
+      cycle: record.cycle,
+      innings: record.innings,
+      battingTeam,
+      summary: record.summary,
+      highlights: record.highlights,
+      source: record.source,
+      createdAt: record.createdAt,
+    });
   }
 }

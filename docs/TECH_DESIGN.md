@@ -138,7 +138,7 @@ Every migration that creates a table must run `ALTER TABLE <t> ENABLE ROW LEVEL 
 All balls (simulator and admin simulate) go through `BallService.recordNext(matchId)`. Calls for one match run through a queue so publish order equals `seq` order.
 
 ```
-BEGIN
+BEGIN; SET LOCAL idle_in_transaction_session_timeout = 15000
   SELECT ... FROM matches WHERE id = $1 FOR UPDATE
   delivery = script[script_pos]           -- wrap: cycle += 1, reset state
   state    = applyDelivery(state, delivery)
@@ -262,6 +262,11 @@ A ball committed before the query is in the result. A ball published after step 
 - Keep `lastSeq`. Ignore balls with `seq <= lastSeq`.
 - On a gap (`seq > lastSeq + 1`), fetch `/balls?since=lastSeq` and merge.
 - Reconnect with backoff 0.5s to 5s plus jitter, passing `since=lastSeq`. Also reconnect on `online` and when the tab becomes visible.
+- If the initial match request fails, keep the unavailable state visible and retry with capped backoff. Retry immediately when the browser comes online or the tab becomes visible; after the detail loads, connect with its latest `lastSeq` so the normal replay catches up.
+- The header health indicator reports API process availability only. `GET /api/health` intentionally makes no database call, so it does not guarantee that the match ticker can write or that balls are advancing.
+- “Live” requires ball progress as well as an open socket. If no ball arrives for 10 seconds, show reconnecting and reopen the socket from `lastSeq` to replay any missed balls.
+
+PostgreSQL client socket errors are observed on both checked-out and idle clients. Failed queries remain request errors, while pg-pool discards broken clients and opens replacements for later requests; transient network loss must not terminate the Node process.
 
 ## 8. Predictions
 
@@ -314,7 +319,7 @@ Question classification chooses only the query; Gemini and the local matcher nev
 - Rate limit 10 questions per minute per user.
 
 ### 10.4 Innings summary (G2)
-Compute facts (total, wickets, top two batters, best bowler, biggest over, boundaries). Best bowler is most wickets, then fewest runs conceded, then name alphabetically. If multiple overs tie for the biggest, report all of them. Gemini returns `{summary, highlights: [3 strings]}`. Require exactly three non-empty highlights and reject any numeric value that is not in the computed facts; use a computed template if the response is invalid or Gemini is unavailable. Persist by match, cycle, innings, and facts hash so repeated demo cycles keep separate summaries. Schedule generation after the ending ball commits; never await Gemini in the ball path. Publish an `innings_summary` event when the saved summary is ready and serve persisted summaries from `GET /api/matches/:id/summaries`. The Live tab displays summaries from the active cycle only: it shows none before that cycle's first innings ends, retains the first summary while innings 2 is active, then shows both completed innings summaries. Earlier cycle summaries remain stored but are hidden from the Live tab.
+Compute facts (total, wickets, top two batters, best bowler, biggest over, boundaries). Best bowler is most wickets, then fewest runs conceded, then name alphabetically. If multiple overs tie for the biggest, report all of them. Gemini returns `{summary, highlights: [3 strings]}`. Require exactly three non-empty highlights and reject any numeric value that is not in the computed facts; use a computed template if the response is invalid or Gemini is unavailable. Persist by match, cycle, innings, and facts hash so repeated demo cycles keep separate summaries. Schedule generation after the ending ball commits; never await Gemini in the ball path. Publish a computed template summary immediately, then publish a valid Gemini rewrite if one is ready. Serve persisted summaries from `GET /api/matches/:id/summaries`; refetch summaries after each WebSocket connection so summaries published before connection are recovered. The Live tab displays summaries from the active cycle only: it shows none before that cycle's first innings ends, retains the first summary while innings 2 is active, then shows both completed innings summaries. Earlier cycle summaries remain stored but are hidden from the Live tab.
 
 ### 10.5 Voice (bonus)
 Browser `SpeechRecognition` / `webkitSpeechRecognition` with `lang = "en-IN"`, then the normal ask endpoint. Optional read-aloud with `speechSynthesis`. Hide the mic if unsupported.

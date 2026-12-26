@@ -7,6 +7,7 @@ import type {
 } from "../cricket/predictions.js";
 import type { MatchState } from "../cricket/types.js";
 import { AppError } from "../errors/appError.js";
+import { beginTransaction } from "./transaction.js";
 import { queryLeaderboard } from "./matchRepository.js";
 
 export interface MatchLockSnapshot {
@@ -89,7 +90,7 @@ export class PostgresPredictionRepository implements PredictionRepository {
   ): Promise<PredictionRecord> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginTransaction(client);
 
       // FOR SHARE serialises prediction checks against the ball writer's FOR UPDATE lock.
       const matchResult = await client.query<RawMatchSnapshotRow>(

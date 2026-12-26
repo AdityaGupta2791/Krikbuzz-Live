@@ -5,8 +5,13 @@ import {
   isValidInningsSummary,
 } from "../src/ai/inningsSummary.js";
 import type { GeminiClient, GeminiRequest } from "../src/ai/geminiClient.js";
-import { calculateInningsSummaryFacts } from "../src/cricket/inningsSummary.js";
+import { calculateInningsSummaryFacts, type InningsSummaryRecord } from "../src/cricket/inningsSummary.js";
+import { createInitialMatchState } from "../src/cricket/rules.js";
 import type { BallMessage, MatchTeams, PlayerRef } from "../src/cricket/types.js";
+import { InMemoryEventBus, type MatchEvent } from "../src/realtime/eventBus.js";
+import type { InningsSummaryRepository } from "../src/repositories/inningsSummaryRepository.js";
+import type { MatchRow } from "../src/repositories/matchRepository.js";
+import { InningsSummaryService } from "../src/services/inningsSummaryService.js";
 
 const teams: MatchTeams = {
   home: {
@@ -89,8 +94,8 @@ function ball(options: {
   };
 }
 
-function makeFacts() {
-  const deliveries = [
+function makeDeliveries(): BallMessage[] {
+  return [
     ball({ seq: 1, over: 1, batterId: "h1", bowlerId: "v1", runsOffBat: 4 }),
     ball({ seq: 2, over: 1, batterId: "h1", bowlerId: "v1", runsOffBat: 1 }),
     ball({ seq: 3, over: 1, batterId: "h2", bowlerId: "v1", runsOffBat: 6 }),
@@ -99,7 +104,10 @@ function makeFacts() {
     ball({ seq: 6, over: 2, batterId: "h1", bowlerId: "v2", extraType: "bye", extraRuns: 1, totalRuns: 1 }),
     ball({ seq: 7, over: 2, batterId: "h1", bowlerId: "v2", extraType: "wide", extraRuns: 1, totalRuns: 1, legal: false }),
   ];
-  return calculateInningsSummaryFacts(deliveries, 1, "home", teams);
+}
+
+function makeFacts() {
+  return calculateInningsSummaryFacts(makeDeliveries(), 1, "home", teams);
 }
 
 function fakeGemini(response: string | Error, requests?: GeminiRequest[]): GeminiClient {
@@ -207,5 +215,78 @@ describe("innings summary facts and AI output", () => {
     expect(failed).toEqual(fallback);
     expect(invalid.source).toBe("template");
     expect(invalid.highlights).toHaveLength(3);
+  });
+
+  it("publishes the template immediately and publishes Gemini's summary when it is ready", async () => {
+    const match: MatchRow = {
+      id: "summary-test",
+      title: "Summary test match",
+      teams,
+      lastSeq: 7,
+      cycle: 1,
+      scriptPos: 7,
+      state: createInitialMatchState(teams),
+    };
+    const summaries: InningsSummaryRecord[] = [];
+    const repository: InningsSummaryRepository = {
+      async get(matchId, cycle, innings) {
+        return summaries.find((item) => item.matchId === matchId && item.cycle === cycle && item.innings === innings) ?? null;
+      },
+      async listForMatch(matchId) {
+        return summaries.filter((item) => item.matchId === matchId);
+      },
+      async save(record) {
+        const index = summaries.findIndex((item) => item.matchId === record.matchId && item.cycle === record.cycle && item.innings === record.innings);
+        if (index === -1) summaries.push(record);
+        else summaries[index] = record;
+        return record;
+      },
+    };
+    const matches = {
+      async findById() {
+        return match;
+      },
+      async getBallsForCycle() {
+        return makeDeliveries();
+      },
+    };
+    let resolveGemini: ((value: string) => void) | undefined;
+    const gemini: GeminiClient = {
+      generate: async () => new Promise<string>((resolve) => {
+        resolveGemini = resolve;
+      }),
+    };
+    const eventBus = new InMemoryEventBus();
+    const events: MatchEvent[] = [];
+    let resolveAiEvent: (() => void) | undefined;
+    const aiEventPublished = new Promise<void>((resolve) => {
+      resolveAiEvent = resolve;
+    });
+    eventBus.subscribe(match.id, (event) => {
+      events.push(event);
+      if (event.type === "innings_summary" && event.source === "ai") resolveAiEvent?.();
+    });
+    const service = new InningsSummaryService(matches, repository, gemini, eventBus);
+
+    const initial = await service.generateForCompletedInnings(match.id, 1, 1);
+    expect(initial?.source).toBe("template");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "innings_summary", source: "template", innings: 1 });
+
+    const completeGemini = resolveGemini;
+    if (!completeGemini) throw new Error("Gemini enhancement was not started");
+    completeGemini(JSON.stringify({
+      summary: "Harbour Hawks finished on 15/1 in 1.0 overs.",
+      highlights: [
+        "Asha Rao made 7 runs.",
+        "Kavi Sen took 1 wicket.",
+        "The innings included 1 four and 1 six.",
+      ],
+    }));
+    await aiEventPublished;
+
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ type: "innings_summary", source: "ai", innings: 1 });
+    expect(summaries[0]?.source).toBe("ai");
   });
 });
