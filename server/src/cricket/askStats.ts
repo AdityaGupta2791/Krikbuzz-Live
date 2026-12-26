@@ -23,6 +23,8 @@ export interface AskInningsStats {
   runs: number;
   wickets: number;
   legalBalls: number;
+  deliveries: number;
+  illegalDeliveries: number;
   overs: string;
   runRate: number;
   fours: number;
@@ -121,6 +123,8 @@ export function calculateInningsStats(
     runs,
     wickets,
     legalBalls,
+    deliveries: inningsBalls.length,
+    illegalDeliveries: inningsBalls.length - legalBalls,
     overs: legalOvers(legalBalls),
     runRate: legalBalls === 0 ? 0 : Number(((runs / legalBalls) * 6).toFixed(2)),
     fours,

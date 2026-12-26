@@ -90,6 +90,17 @@ function answerForIntent(
         ? REFUSAL
         : `Over ${over} went for ${overRuns} run${overRuns === 1 ? "" : "s"}.`;
     }
+    case "innings_progress": {
+      const completedOvers = Math.floor(stats.legalBalls / 6);
+      const ballsInProgress = stats.legalBalls % 6;
+      const extraDeliveryText = stats.illegalDeliveries === 0
+        ? ""
+        : `, including ${stats.illegalDeliveries} wide or no-ball delivery${stats.illegalDeliveries === 1 ? "" : "ies"}`;
+      const progressText = ballsInProgress === 0
+        ? `${completedOvers} complete over${completedOvers === 1 ? "" : "s"}`
+        : `${completedOvers} complete over${completedOvers === 1 ? "" : "s"} and ${ballsInProgress} legal ball${ballsInProgress === 1 ? "" : "s"} in the next over`;
+      return `${names.batting} are ${stats.overs} overs into the current innings (${progressText}). That is ${stats.legalBalls} legal ball${stats.legalBalls === 1 ? "" : "s"} across ${stats.deliveries} recorded deliver${stats.deliveries === 1 ? "y" : "ies"}${extraDeliveryText}.`;
+    }
     case "boundaries":
       return `${stats.fours} four${stats.fours === 1 ? "" : "s"} and ${stats.sixes} six${stats.sixes === 1 ? "" : "es"} have been hit in this innings.`;
     case "extras":

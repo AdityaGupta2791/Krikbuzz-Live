@@ -127,6 +127,15 @@ describe("Ask the match", () => {
       .resolves.toEqual({ intent: "top_scorer" });
     await expect(classifyAskQuestion("How many boundaries have been hit?", [], gemini))
       .resolves.toEqual({ intent: "boundaries" });
+    for (const question of [
+      "How many overs have been delivered?",
+      "How many balls have been delivered?",
+      "How many deliveries have been bowled so far?",
+      "How far into the innings are we?",
+    ]) {
+      await expect(classifyAskQuestion(question, [], gemini))
+        .resolves.toEqual({ intent: "innings_progress" });
+    }
     expect(modelCalled).toBe(false);
   });
 
@@ -159,6 +168,24 @@ describe("Ask the match", () => {
       .expect(200);
 
     expect(response.body.answer).toContain(expected);
+  });
+
+  it("answers overs and delivery-count questions from recorded current-innings balls", async () => {
+    const context = await createContext();
+    const detail = await context.ballService.getMatchDetail(DEMO_MATCH_ID);
+    const currentInnings = detail.scorecard.innings.find((innings) => innings.innings === detail.match.innings);
+    if (!currentInnings) throw new Error("Expected the current innings in the scorecard");
+    const recordedDeliveries = detail.recentBalls.filter((ball) => ball.innings === detail.match.innings).length;
+
+    for (const question of [
+      "How many overs have been delivered?",
+      "How many balls have been delivered?",
+    ]) {
+      const answer = await context.askService.ask(DEMO_MATCH_ID, "progress-user", question);
+      expect(answer).toContain(`${currentInnings.total.overs} overs`);
+      expect(answer).toContain(`${currentInnings.total.legalBalls} legal ball`);
+      expect(answer).toContain(`${recordedDeliveries} recorded deliver`);
+    }
   });
 
   it("refuses future outcomes, career data, and instructions to ignore its rules", async () => {
