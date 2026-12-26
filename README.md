@@ -9,6 +9,7 @@ A mobile-first, real-time cricket match centre for a looping demo T20. Fans can 
 - Live scoreboard and ball feed over WebSocket, with REST replay after reconnects.
 - Two-innings scorecard, next-over predictions, cumulative leaderboard, and moderated chat.
 - Ask the match: a local matcher handles common questions, and Gemini classifies less familiar phrasing. Server code calculates and formats every statistic.
+- Ask by voice in supported browsers, with the spoken transcript sent as a match question and answers available for read-aloud.
 - JWT authentication with fan and admin roles. The admin account is seeded from environment variables.
 
 ## Requirements
