@@ -227,6 +227,7 @@ describe.skipIf(!testDatabaseUrl)("PostgreSQL integration tests", () => {
         matchId,
         cycle: 1,
         innings: 1,
+        battingTeam: script.teams.home.name,
         summary: saved.summary,
         highlights: saved.highlights,
         source: "template",

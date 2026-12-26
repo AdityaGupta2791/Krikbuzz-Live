@@ -6,16 +6,19 @@ import {
 } from "../cricket/inningsSummary.js";
 import type { EventBus } from "../realtime/eventBus.js";
 import type { InningsSummaryRepository } from "../repositories/inningsSummaryRepository.js";
-import type { MatchRepository } from "../repositories/matchRepository.js";
+import type { MatchRepository, MatchRow } from "../repositories/matchRepository.js";
 import { AppError } from "../errors/appError.js";
 
-export type InningsSummaryView = Omit<InningsSummaryRecord, "factsHash">;
+export type InningsSummaryView = Omit<InningsSummaryRecord, "factsHash"> & {
+  battingTeam: string;
+};
 
-function toView(record: InningsSummaryRecord): InningsSummaryView {
+function toView(record: InningsSummaryRecord, teams: MatchRow["teams"]): InningsSummaryView {
   return {
     matchId: record.matchId,
     cycle: record.cycle,
     innings: record.innings,
+    battingTeam: record.innings === 1 ? teams.home.name : teams.away.name,
     summary: record.summary,
     highlights: record.highlights,
     source: record.source,
@@ -38,7 +41,7 @@ export class InningsSummaryService {
     if (!match) {
       throw new AppError(404, "MATCH_NOT_FOUND", `Match "${matchId}" was not found`);
     }
-    return (await this.summaries.listForMatch(matchId)).map(toView);
+    return (await this.summaries.listForMatch(matchId)).map((record) => toView(record, match.teams));
   }
 
   generateForCompletedInnings(
