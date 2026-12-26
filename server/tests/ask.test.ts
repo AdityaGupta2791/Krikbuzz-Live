@@ -114,6 +114,22 @@ async function createContext() {
 }
 
 describe("Ask the match", () => {
+  it("uses the clear local intent for common questions instead of a model refusal", async () => {
+    let modelCalled = false;
+    const gemini: GeminiClient = {
+      async generate() {
+        modelCalled = true;
+        return JSON.stringify({ intent: "unsupported" });
+      },
+    };
+
+    await expect(classifyAskQuestion("Who is the top scorer?", [], gemini))
+      .resolves.toEqual({ intent: "top_scorer" });
+    await expect(classifyAskQuestion("How many boundaries have been hit?", [], gemini))
+      .resolves.toEqual({ intent: "boundaries" });
+    expect(modelCalled).toBe(false);
+  });
+
   it("accepts only a schema-valid intent and question-grounded player and innings", async () => {
     const gemini: GeminiClient = {
       async generate() {
@@ -121,7 +137,7 @@ describe("Ask the match", () => {
       },
     };
     const intent = await classifyAskQuestion(
-      "What did R. Varma score in the second innings?",
+      "What can you tell me about R. Varma at the crease in the second innings?",
       [{ id: "varma", name: "R. Varma" }],
       gemini,
     );

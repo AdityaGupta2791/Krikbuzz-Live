@@ -100,7 +100,7 @@ function fallbackIntent(question: string, players: readonly AskPlayerName[]): As
   if (/\b(over\s*\d{1,2}|this over|current over)\b.{0,30}\b(runs|scored|score)\b|\b(runs|score)\b.{0,30}\b(over\s*\d{1,2}|this over|current over)\b/i.test(normalized)) {
     return { intent: "over_runs", ...options };
   }
-  if (/\b(boundar|fours|sixes|sixers)\b/i.test(normalized)) return { intent: "boundaries", ...options };
+  if (/\b(boundar\w*|fours|sixes|sixers)\b/i.test(normalized)) return { intent: "boundaries", ...options };
   if (/\bextras?\b|\b(wides|no balls|byes|leg byes)\b/i.test(normalized)) return { intent: "extras", ...options };
   if (/\b(last|most recent) wicket\b|\bwho got out last\b|\blast batter out\b/i.test(normalized)) {
     return { intent: "last_wicket", ...options };
@@ -137,6 +137,11 @@ export async function classifyAskQuestion(
     return { intent: "unsupported" };
   }
 
+  const localIntent = fallbackIntent(question, players);
+  if (localIntent.intent !== "unsupported") {
+    return localIntent;
+  }
+
   try {
     const response = await gemini.generate({
       systemInstruction,
@@ -164,7 +169,7 @@ export async function classifyAskQuestion(
   } catch {
     // An unavailable or malformed model response uses the local question matcher below.
   }
-  return fallbackIntent(question, players);
+  return localIntent;
 }
 
 export { fallbackIntent as classifyAskQuestionLocally };
