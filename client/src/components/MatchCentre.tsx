@@ -5,6 +5,7 @@ import type { MatchConnection } from "../hooks/useMatchSocket.js";
 import type { BallMessage, ScorecardInnings } from "../api/match.js";
 import type { InningsSummary } from "../api/inningsSummary.js";
 import { scoreAnnouncementsForBalls } from "../lib/scoreAnnouncements.js";
+import { summariesForCycle } from "../lib/inningsSummaryView.js";
 import { ChatPanel } from "./ChatPanel.js";
 import { AskPanel } from "./AskPanel.js";
 import { PredictPanel } from "./PredictPanel.js";
@@ -134,11 +135,11 @@ function Scoreboard({
 
 function LivePanel({
   balls,
-  summary,
+  summaries,
   summaryError,
 }: {
   balls: BallMessage[];
-  summary: InningsSummary | null;
+  summaries: InningsSummary[];
   summaryError: string | null;
 }) {
   const recent = balls.slice(-6);
@@ -146,23 +147,34 @@ function LivePanel({
 
   return (
     <div className="space-y-6" id="match-panel-live" role="tabpanel" aria-labelledby="match-tab-live">
-      {summary ? (
-        <section className="rounded-xl border border-[#c9f26b]/20 bg-[#c9f26b]/[0.045] p-4 sm:p-5" aria-labelledby="innings-summary-heading">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-white/90" id="innings-summary-heading">Innings summary</h2>
-            <span className="text-[0.65rem] font-semibold uppercase tracking-wide text-[#c9f26b]/80">
-              {summary.source === "ai" ? "AI summary" : "Facts summary"}
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-white/60">{summary.battingTeam} · Innings {summary.innings}</p>
-          <p className="mt-3 text-sm leading-6 text-white/90">{summary.summary}</p>
-          <ul className="mt-3 space-y-2 text-xs leading-5 text-white/75">
-            {summary.highlights.map((highlight, index) => (
-              <li className="rounded-lg border border-white/[0.08] bg-black/10 px-3 py-2" key={`${summary.cycle}-${summary.innings}-${index}`}>
-                {highlight}
-              </li>
-            ))}
-          </ul>
+      {summaries.length > 0 ? (
+        <section className="space-y-3" aria-labelledby="innings-summaries-heading">
+          <h2 className="text-sm font-semibold text-white/90" id="innings-summaries-heading">Innings summaries</h2>
+          {summaries.map((summary) => (
+            <article
+              className="rounded-xl border border-[#c9f26b]/20 bg-[#c9f26b]/[0.045] p-4 sm:p-5"
+              aria-labelledby={`innings-summary-${summary.cycle}-${summary.innings}`}
+              key={`${summary.cycle}-${summary.innings}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-white/90" id={`innings-summary-${summary.cycle}-${summary.innings}`}>
+                  {summary.battingTeam} · Innings {summary.innings}
+                </h3>
+                <span className="text-[0.65rem] font-semibold uppercase tracking-wide text-[#c9f26b]/80">
+                  {summary.source === "ai" ? "AI summary" : "Facts summary"}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-white/60">Cycle {summary.cycle} · Completed</p>
+              <p className="mt-3 text-sm leading-6 text-white/90">{summary.summary}</p>
+              <ul className="mt-3 space-y-2 text-xs leading-5 text-white/75">
+                {summary.highlights.map((highlight, index) => (
+                  <li className="rounded-lg border border-white/[0.08] bg-black/10 px-3 py-2" key={`${summary.cycle}-${summary.innings}-${index}`}>
+                    {highlight}
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ))}
         </section>
       ) : summaryError ? (
         <p className="rounded-xl border border-rose-300/20 bg-rose-400/[0.06] px-4 py-3 text-sm text-rose-100" role="status">{summaryError}</p>
@@ -552,7 +564,11 @@ export function MatchCentre({
         </div>
         <div className="mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.018] p-4 sm:mt-6 sm:p-6">
           <div hidden={tab !== "live"}>
-            <LivePanel balls={balls} summary={inningsSummaries[0] ?? null} summaryError={summariesError} />
+            <LivePanel
+              balls={balls}
+              summaries={summariesForCycle(inningsSummaries, detail.match.cycle)}
+              summaryError={summariesError}
+            />
           </div>
           <div hidden={tab !== "scorecard"}>
             <ScorecardPanel
